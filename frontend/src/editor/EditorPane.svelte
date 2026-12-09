@@ -8,12 +8,14 @@
     getTopVisibleLine,
     scrollToFractionalLine,
   } from './cmSetup';
-  import type { CursorMetrics } from '../lib/types';
+  import type { CursorMetrics, Snippet } from '../lib/types';
+  import { expandSnippetInView } from './snippets';
 
   interface Props {
     filePath: string;
     content: string;
     revision: number;
+    snippets: Snippet[];
     onChange: (value: string) => void;
     onCursorChange: (metrics: CursorMetrics) => void;
     onSave: () => void;
@@ -24,6 +26,7 @@
     filePath,
     content,
     revision,
+    snippets,
     onChange,
     onCursorChange,
     onSave,
@@ -51,6 +54,7 @@
       onChange: (val) => onChange(val),
       onCursorChange: (metrics) => onCursorChange(metrics),
       onSave: () => onSave(),
+      getSnippets: () => snippets,
     });
   }
 
@@ -119,6 +123,21 @@
 
   export function focusEditor(): void {
     view?.focus();
+  }
+
+  export function insertSnippet(snippet: Snippet): void {
+    if (!view) return;
+    expandSnippetInView(view, snippet);
+  }
+
+  export function insertText(text: string): void {
+    if (!view) return;
+    const { from, to } = view.state.selection.main;
+    view.dispatch({
+      changes: { from, to, insert: text },
+      selection: { anchor: from + text.length },
+    });
+    view.focus();
   }
 
   onDestroy(() => {

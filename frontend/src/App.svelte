@@ -1,9 +1,12 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
   import * as api from './lib/api';
-  import type { CommandItem, FileNode } from './lib/types';
+  import type { CodeNote, CommandItem, FileNode, Snippet } from './lib/types';
   import { WorkspaceStore } from './stores/workspace.svelte';
   import Sidebar from './components/Sidebar.svelte';
+  import NotesPanel from './components/NotesPanel.svelte';
+  import SnippetsPanel from './components/SnippetsPanel.svelte';
+  import ExportModal from './components/ExportModal.svelte';
   import TabBar from './components/TabBar.svelte';
   import StatusBar from './components/StatusBar.svelte';
   import CommandPalette from './components/CommandPalette.svelte';
@@ -11,6 +14,7 @@
   import PreviewPane from './preview/PreviewPane.svelte';
 
   const store = new WorkspaceStore();
+  const RAIL_WIDTH = 44;
 
   let editorPane: EditorPane | undefined = $state();
   let previewPane: PreviewPane | undefined = $state();
@@ -37,11 +41,24 @@
     {
       id: 'file.newMarkdown',
       category: 'File',
-      label: 'New Markdown Document (untitled.md)',
+      label: 'New Markdown Document',
       run: async () => {
         const suffix = Date.now().toString().slice(-4);
         await store.createFile(`note-${suffix}.md`);
       },
+    },
+    {
+      id: 'export.html',
+      category: 'Export',
+      label: 'Export Active Document as Standalone HTML...',
+      shortcut: 'Ctrl+E',
+      run: () => store.openExportModal('html'),
+    },
+    {
+      id: 'export.pdf',
+      category: 'Export',
+      label: 'Export Active Document as PDF (Headless Edge)...',
+      run: () => store.openExportModal('pdf'),
     },
     {
       id: 'workspace.open',
@@ -52,13 +69,46 @@
     {
       id: 'workspace.refresh',
       category: 'Workspace',
-      label: 'Refresh File Tree',
-      run: () => store.refreshTree(),
+      label: 'Refresh File Tree & Snippets',
+      run: async () => {
+        await store.refreshTree();
+        await store.refreshSnippets();
+      },
+    },
+    {
+      id: 'panel.files',
+      category: 'Panel',
+      label: 'Show Files Explorer',
+      shortcut: 'Ctrl+Shift+E',
+      run: () => {
+        store.sidebarView = 'files';
+        store.showSidebar = true;
+      },
+    },
+    {
+      id: 'panel.notes',
+      category: 'Panel',
+      label: 'Show Code Notes Panel (SQLite FTS5)',
+      shortcut: 'Ctrl+Shift+N',
+      run: () => {
+        store.sidebarView = 'notes';
+        store.showSidebar = true;
+      },
+    },
+    {
+      id: 'panel.snippets',
+      category: 'Panel',
+      label: 'Show Snippets Panel (YAML / MD)',
+      shortcut: 'Ctrl+Shift+K',
+      run: () => {
+        store.sidebarView = 'snippets';
+        store.showSidebar = true;
+      },
     },
     {
       id: 'view.toggleSidebar',
       category: 'View',
-      label: 'Toggle File Sidebar',
+      label: 'Toggle Left Sidebar',
       shortcut: 'Ctrl+B',
       run: () => {
         store.showSidebar = !store.showSidebar;
@@ -106,9 +156,49 @@
     return docs;
   });
 
+  let activeDocumentTitle = $derived.by(() => {
+    const tab = store.activeTab;
+    if (!tab) return '';
+    const match = /^#\s+(.+)$/m.exec(tab.content);
+    if (match?.[1]) return match[1].trim();
+    return tab.name.replace(/\.[^.]+$/, '');
+  });
+
   function handleCloseTab(path: string) {
     editorPane?.dropCachedTab(path);
     store.closeTab(path);
+  }
+
+  function handleInsertSnippet(snippet: Snippet) {
+    if (!store.activeTab || !editorPane) {
+      store.notify('Open a document first to insert a snippet.');
+      return;
+    }
+    editorPane.insertSnippet(snippet);
+    store.notify(`Inserted snippet ${snippet.trigger} — press Tab to navigate stops`, 2200);
+  }
+
+  function handleInsertNote(note: CodeNote) {
+    const tab = store.activeTab;
+    if (!tab || !editorPane) {
+      store.notify('Open a document first to insert a code note.');
+      return;
+    }
+    const isMarkdown =
+      tab.extension === '.md' || tab.extension === '.markdown' || tab.extension === '.mdx' || tab.extension === '';
+    const lang = note.language && note.language !== 'text' ? note.language : '';
+    const payload = isMarkdown ? `\n\`\`\`${lang}\n${note.code}\n\`\`\`\n` : `${note.code}\n`;
+    editorPane.insertText(payload);
+    store.notify(`Inserted "${note.title}"`, 1800);
+  }
+
+  async function handleCopyNote(note: CodeNote) {
+    try {
+      await navigator.clipboard.writeText(note.code);
+      store.notify(`Copied "${note.title}" to clipboard`, 1800);
+    } catch {
+      store.notify('Clipboard write unavailable in this context');
+    }
   }
 
   function handleEditorScroll(topLine: number, totalLines: number) {
@@ -138,6 +228,18 @@
     } else if (key === 's') {
       e.preventDefault();
       void store.saveTab();
+    } else if (key === 'e' && e.shiftKey) {
+      e.preventDefault();
+      store.selectSidebarView('files');
+    } else if (key === 'n' && e.shiftKey) {
+      e.preventDefault();
+      store.selectSidebarView('notes');
+    } else if (key === 'k' && e.shiftKey) {
+      e.preventDefault();
+      store.selectSidebarView('snippets');
+    } else if (key === 'e') {
+      e.preventDefault();
+      store.openExportModal('html');
     } else if (key === 'b') {
       e.preventDefault();
       store.showSidebar = !store.showSidebar;
@@ -154,7 +256,7 @@
 
   function handlePointerMove(e: PointerEvent) {
     if (draggingSidebar) {
-      store.sidebarWidth = Math.max(180, Math.min(440, e.clientX));
+      store.sidebarWidth = Math.max(210, Math.min(480, e.clientX - RAIL_WIDTH));
     } else if (draggingSplit && splitContainerEl) {
       const rect = splitContainerEl.getBoundingClientRect();
       if (rect.width > 0) {
@@ -186,23 +288,97 @@
 
 <div class="app-shell" class:resizing={draggingSidebar || draggingSplit}>
   <div class="workspace-body">
+    <nav class="activity-rail" aria-label="Primary panels">
+      <div class="rail-top">
+        <button
+          type="button"
+          class="rail-btn"
+          class:active={store.showSidebar && store.sidebarView === 'files'}
+          title="Workspace Files (Ctrl+Shift+E)"
+          onclick={() => store.selectSidebarView('files')}
+        >
+          <span class="rail-glyph">📁</span>
+          <span class="rail-label">Files</span>
+        </button>
+
+        <button
+          type="button"
+          class="rail-btn"
+          class:active={store.showSidebar && store.sidebarView === 'notes'}
+          title="Code Notes — SQLite FTS5 (Ctrl+Shift+N)"
+          onclick={() => store.selectSidebarView('notes')}
+        >
+          <span class="rail-glyph">📝</span>
+          <span class="rail-label">Notes</span>
+        </button>
+
+        <button
+          type="button"
+          class="rail-btn"
+          class:active={store.showSidebar && store.sidebarView === 'snippets'}
+          title="Snippets — YAML/MD Tab-Stops (Ctrl+Shift+K)"
+          onclick={() => store.selectSidebarView('snippets')}
+        >
+          <span class="rail-glyph">⚡</span>
+          <span class="rail-label">Snip</span>
+        </button>
+      </div>
+
+      <div class="rail-bottom">
+        <button
+          type="button"
+          class="rail-btn"
+          disabled={!store.activeTab}
+          title="Export HTML / PDF (Ctrl+E)"
+          onclick={() => store.openExportModal('html')}
+        >
+          <span class="rail-glyph">⇪</span>
+          <span class="rail-label">Export</span>
+        </button>
+      </div>
+    </nav>
+
     {#if store.showSidebar}
       <div class="sidebar-col" style={`width: ${store.sidebarWidth}px`}>
-        <Sidebar
-          workspaceName={store.workspaceName}
-          workspaceRoot={store.workspaceRoot}
-          files={store.files}
-          activePath={store.activeTabPath}
-          dirtyPaths={store.dirtyPaths}
-          expandedDirs={store.expandedDirs}
-          onToggleDir={(p) => store.toggleDir(p)}
-          onOpenFile={(p) => void store.openFile(p)}
-          onOpenWorkspace={() => void store.openWorkspaceDialog()}
-          onRefresh={() => void store.refreshTree()}
-          onCreateFile={(p) => store.createFile(p)}
-          onCreateFolder={(p) => store.createFolder(p)}
-          onDeletePath={(p, isDir) => store.deletePath(p, isDir)}
-        />
+        {#if store.sidebarView === 'files'}
+          <Sidebar
+            workspaceName={store.workspaceName}
+            workspaceRoot={store.workspaceRoot}
+            files={store.files}
+            activePath={store.activeTabPath}
+            dirtyPaths={store.dirtyPaths}
+            expandedDirs={store.expandedDirs}
+            onToggleDir={(p) => store.toggleDir(p)}
+            onOpenFile={(p) => void store.openFile(p)}
+            onOpenWorkspace={() => void store.openWorkspaceDialog()}
+            onRefresh={() => void store.refreshTree()}
+            onCreateFile={(p) => store.createFile(p)}
+            onCreateFolder={(p) => store.createFolder(p)}
+            onDeletePath={(p, isDir) => store.deletePath(p, isDir)}
+          />
+        {:else if store.sidebarView === 'notes'}
+          <NotesPanel
+            notes={store.codeNotes}
+            tags={store.codeNoteTags}
+            hasActiveTab={Boolean(store.activeTab)}
+            onSearch={(q, tag, lang) => store.searchCodeNotes(q, tag, lang)}
+            onSaveNote={(note) => store.saveCodeNote(note)}
+            onDeleteNote={(id) => store.deleteCodeNote(id)}
+            onTogglePin={(id) => store.togglePinCodeNote(id)}
+            onInsertNote={handleInsertNote}
+            onCopyNote={(n) => void handleCopyNote(n)}
+          />
+        {:else}
+          <SnippetsPanel
+            snippets={store.snippets}
+            hasWorkspace={Boolean(store.workspaceRoot)}
+            hasActiveTab={Boolean(store.activeTab)}
+            onInsertSnippet={handleInsertSnippet}
+            onSaveSnippet={(s) => store.saveSnippet(s)}
+            onDeleteSnippet={(id) => store.deleteSnippet(id)}
+            onRefresh={() => store.refreshSnippets()}
+          />
+        {/if}
       </div>
 
       <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
@@ -258,6 +434,7 @@
               filePath={store.activeTab.path}
               content={store.activeTab.content}
               revision={store.activeTabRevision}
+              snippets={store.snippets}
               onChange={(val) => store.updateActiveContent(val)}
               onCursorChange={(m) => (store.cursor = m)}
               onSave={() => void store.saveTab()}
@@ -289,10 +466,10 @@
       {:else}
         <div class="welcome">
           <div class="welcome-card">
-            <div class="brand-badge">TNotes · Milestone 1 MVP</div>
+            <div class="brand-badge">TNotes · Milestone 2</div>
             <h1>Technical Documentation, Offline-First.</h1>
             <p class="lead">
-              Markdown + KaTeX live preview powered by Goldmark, CodeMirror 6 (Lezer), and synchronized line scrolling.
+              Markdown + KaTeX live preview, CodeMirror 6 Tab-stop snippets, SQLite FTS5 code notes, and standalone HTML/PDF export.
             </p>
 
             <div class="welcome-actions">
@@ -343,10 +520,10 @@
             <div class="shortcuts-grid">
               <div><kbd>Ctrl+P</kbd> Quick open file</div>
               <div><kbd>Ctrl+Shift+P</kbd> Command palette</div>
-              <div><kbd>Ctrl+S</kbd> Save active file</div>
-              <div><kbd>Ctrl+B</kbd> Toggle sidebar</div>
+              <div><kbd>Ctrl+Shift+N</kbd> Code notes (FTS5)</div>
+              <div><kbd>Ctrl+Shift+K</kbd> Snippets (YAML/MD)</div>
+              <div><kbd>Ctrl+E</kbd> Export HTML / PDF</div>
               <div><kbd>Ctrl+\</kbd> Toggle live preview</div>
-              <div><kbd>Ctrl+W</kbd> Close active tab</div>
             </div>
           </div>
         </div>
@@ -363,6 +540,7 @@
     statusMessage={store.statusMessage}
     onToggleScrollSync={() => (store.scrollSyncEnabled = !store.scrollSyncEnabled)}
     onTogglePreview={() => (store.showPreview = !store.showPreview)}
+    onOpenExport={() => store.openExportModal('html')}
     onOpenCommands={() => store.openPalette('commands')}
   />
 
@@ -373,6 +551,18 @@
     {commands}
     onClose={() => store.closePalette()}
     onOpenFile={(p) => void store.openFile(p)}
+  />
+
+  <ExportModal
+    open={store.exportModalOpen}
+    initialFormat={store.exportInitialFormat}
+    defaultFileName={store.activeTab?.name ?? 'document.md'}
+    defaultTitle={activeDocumentTitle}
+    browserStatus={store.pdfBrowser}
+    onDetectBrowser={(override) => store.detectPDFBrowser(override)}
+    onExportHTML={(opts) => store.exportActiveToHTML(opts)}
+    onExportPDF={(opts) => store.exportActiveToPDF(opts)}
+    onClose={() => (store.exportModalOpen = false)}
   />
 </div>
 
@@ -395,6 +585,66 @@
     display: flex;
     min-height: 0;
     min-width: 0;
+  }
+
+  .activity-rail {
+    width: 44px;
+    flex-shrink: 0;
+    background: #0d1017;
+    border-right: 1px solid var(--border-subtle);
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    padding: 6px 4px;
+    user-select: none;
+  }
+
+  .rail-top,
+  .rail-bottom {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .rail-btn {
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    padding: 6px 2px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+    cursor: pointer;
+    color: var(--text-muted);
+    transition: background 100ms ease, color 100ms ease;
+  }
+
+  .rail-btn:hover:not(:disabled) {
+    background: var(--bg-hover);
+    color: var(--text-primary);
+  }
+
+  .rail-btn.active {
+    background: var(--bg-active);
+    color: var(--accent);
+    border-color: rgba(56, 189, 248, 0.28);
+  }
+
+  .rail-btn:disabled {
+    opacity: 0.35;
+    cursor: not-allowed;
+  }
+
+  .rail-glyph {
+    font-size: 14px;
+    line-height: 1;
+  }
+
+  .rail-label {
+    font-size: 9px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
   }
 
   .sidebar-col {

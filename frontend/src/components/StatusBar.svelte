@@ -11,6 +11,7 @@
     statusMessage: string;
     onToggleScrollSync: () => void;
     onTogglePreview: () => void;
+    onOpenExport: () => void;
     onOpenCommands: () => void;
   }
 
@@ -23,6 +24,7 @@
     statusMessage,
     onToggleScrollSync,
     onTogglePreview,
+    onOpenExport,
     onOpenCommands,
   }: Props = $props();
 
@@ -75,6 +77,17 @@
     >
       Preview
     </button>
+
+    {#if activeTab}
+      <button
+        type="button"
+        class="status-btn"
+        onclick={onOpenExport}
+        title="Export active document as HTML or PDF (Ctrl+E)"
+      >
+        Export
+      </button>
+    {/if}
 
     <button
       type="button"

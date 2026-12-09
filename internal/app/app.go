@@ -9,7 +9,9 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/fmilleschitz/TNotes/internal/export"
 	"github.com/fmilleschitz/TNotes/internal/renderer"
+	"github.com/fmilleschitz/TNotes/internal/snippets"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
@@ -20,19 +22,52 @@ const (
 
 // App exposes TNotes backend capabilities to the Svelte frontend via Wails bindings.
 type App struct {
-	ctx      context.Context
-	registry *renderer.Registry
+	ctx        context.Context
+	registry   *renderer.Registry
+	exporter   *export.Service
+	snippetMgr *snippets.SnippetManager
+	noteStore  *snippets.NoteStore
 
 	mu            sync.RWMutex
 	workspaceRoot string
 	watcher       *workspaceWatcher
 }
 
-// NewApp constructs a new App with the default DocumentEngine registry.
+// NewApp constructs a new App with the DocumentEngine registry, export pipeline,
+// YAML/MD snippet manager, and pure-Go SQLite FTS5 code-notes store.
 func NewApp() *App {
+	mdEngine := renderer.NewMarkdownEngine()
+	expSvc := export.NewService(mdEngine)
+	mdEngine.SetPDFExporter(func(ctx context.Context, source string, outputPath string) error {
+		return expSvc.ExportPDF(ctx, source, outputPath, export.PDFOptions{
+			IncludeTOC:  true,
+			IncludeMath: true,
+		})
+	})
+
+	reg := renderer.NewRegistry(mdEngine)
+	reg.Register(mdEngine, ".md", ".markdown", ".mdown", ".mkd", ".mdx")
+
+	dataDir := defaultAppDataDir()
+	snipMgr, _ := snippets.NewSnippetManager(filepath.Join(dataDir, "snippets"))
+	noteStore, _ := snippets.NewNoteStore(filepath.Join(dataDir, "notes.db"))
+
 	return &App{
-		registry: renderer.NewDefaultRegistry(),
+		registry:   reg,
+		exporter:   expSvc,
+		snippetMgr: snipMgr,
+		noteStore:  noteStore,
 	}
+}
+
+func defaultAppDataDir() string {
+	if base, err := os.UserConfigDir(); err == nil && base != "" {
+		return filepath.Join(base, "TNotes")
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		return filepath.Join(home, ".tnotes")
+	}
+	return filepath.Join(os.TempDir(), "TNotes")
 }
 
 // Startup is called by Wails when the application starts.
@@ -48,10 +83,15 @@ func (a *App) Startup(ctx context.Context) {
 // Shutdown is called by Wails when the application exits.
 func (a *App) Shutdown(_ context.Context) {
 	a.mu.Lock()
-	defer a.mu.Unlock()
-	if a.watcher != nil {
-		_ = a.watcher.Close()
-		a.watcher = nil
+	watcher := a.watcher
+	a.watcher = nil
+	a.mu.Unlock()
+
+	if watcher != nil {
+		_ = watcher.Close()
+	}
+	if a.noteStore != nil {
+		_ = a.noteStore.Close()
 	}
 }
 
@@ -140,6 +180,10 @@ func (a *App) OpenWorkspace(dirPath string) (WorkspaceInfo, error) {
 	a.workspaceRoot = absRoot
 	a.watcher = watcher
 	a.mu.Unlock()
+
+	if a.snippetMgr != nil {
+		a.snippetMgr.SetWorkspaceRoot(absRoot)
+	}
 
 	if oldWatcher != nil {
 		_ = oldWatcher.Close()

@@ -10,8 +10,36 @@ export function CreateFile(arg1) {
   return window['go']['app']['App']['CreateFile'](arg1);
 }
 
+export function DeleteCodeNote(arg1) {
+  return window['go']['app']['App']['DeleteCodeNote'](arg1);
+}
+
 export function DeletePath(arg1) {
   return window['go']['app']['App']['DeletePath'](arg1);
+}
+
+export function DeleteSnippet(arg1) {
+  return window['go']['app']['App']['DeleteSnippet'](arg1);
+}
+
+export function DetectPDFBrowser(arg1) {
+  return window['go']['app']['App']['DetectPDFBrowser'](arg1);
+}
+
+export function ExportHTMLDialog(arg1, arg2, arg3) {
+  return window['go']['app']['App']['ExportHTMLDialog'](arg1, arg2, arg3);
+}
+
+export function ExportHTMLToPath(arg1, arg2, arg3) {
+  return window['go']['app']['App']['ExportHTMLToPath'](arg1, arg2, arg3);
+}
+
+export function ExportPDFDialog(arg1, arg2, arg3) {
+  return window['go']['app']['App']['ExportPDFDialog'](arg1, arg2, arg3);
+}
+
+export function ExportPDFToPath(arg1, arg2, arg3) {
+  return window['go']['app']['App']['ExportPDFToPath'](arg1, arg2, arg3);
 }
 
 export function GetFileTree() {
@@ -20,6 +48,14 @@ export function GetFileTree() {
 
 export function GetWorkspace() {
   return window['go']['app']['App']['GetWorkspace']();
+}
+
+export function ListCodeNoteTags() {
+  return window['go']['app']['App']['ListCodeNoteTags']();
+}
+
+export function ListSnippets() {
+  return window['go']['app']['App']['ListSnippets']();
 }
 
 export function OpenWorkspace(arg1) {
@@ -46,6 +82,22 @@ export function RenderMarkdown(arg1) {
   return window['go']['app']['App']['RenderMarkdown'](arg1);
 }
 
+export function SaveCodeNote(arg1) {
+  return window['go']['app']['App']['SaveCodeNote'](arg1);
+}
+
 export function SaveFile(arg1, arg2) {
   return window['go']['app']['App']['SaveFile'](arg1, arg2);
+}
+
+export function SaveSnippet(arg1) {
+  return window['go']['app']['App']['SaveSnippet'](arg1);
+}
+
+export function SearchCodeNotes(arg1, arg2, arg3) {
+  return window['go']['app']['App']['SearchCodeNotes'](arg1, arg2, arg3);
+}
+
+export function TogglePinCodeNote(arg1) {
+  return window['go']['app']['App']['TogglePinCodeNote'](arg1);
 }

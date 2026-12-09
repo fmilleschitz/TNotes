@@ -26,7 +26,8 @@ import (
 // MarkdownEngine implements DocumentEngine using Goldmark + Chroma syntax highlighting
 // + LaTeX math passthrough (for KaTeX in the WebView) + data-line injection.
 type MarkdownEngine struct {
-	md goldmark.Markdown
+	md      goldmark.Markdown
+	pdfFunc func(ctx context.Context, source string, outputPath string) error
 }
 
 // NewMarkdownEngine creates a configured Goldmark renderer.
@@ -76,8 +77,16 @@ func (e *MarkdownEngine) ToPreviewHTML(ctx context.Context, source string) (stri
 	return buf.String(), nil
 }
 
-// ToPDF implements DocumentEngine (wired to headless Edge/Chromium in Milestone 2).
-func (e *MarkdownEngine) ToPDF(_ context.Context, _ string, _ string) error {
+// SetPDFExporter attaches a PDF rendering pipeline (wired by app startup using internal/export).
+func (e *MarkdownEngine) SetPDFExporter(fn func(ctx context.Context, source string, outputPath string) error) {
+	e.pdfFunc = fn
+}
+
+// ToPDF implements DocumentEngine using the configured headless Edge/Chromium export pipeline.
+func (e *MarkdownEngine) ToPDF(ctx context.Context, source string, outputPath string) error {
+	if e.pdfFunc != nil {
+		return e.pdfFunc(ctx, source, outputPath)
+	}
 	return fmt.Errorf("markdown PDF export: %w", ErrNotImplemented)
 }
 

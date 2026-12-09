@@ -35,6 +35,8 @@ import {
   completionKeymap,
   closeBrackets,
   closeBracketsKeymap,
+  nextSnippetField,
+  prevSnippetField,
 } from '@codemirror/autocomplete';
 import { tags } from '@lezer/highlight';
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
@@ -49,7 +51,8 @@ import { json } from '@codemirror/lang-json';
 import { html } from '@codemirror/lang-html';
 import { css } from '@codemirror/lang-css';
 import { yaml } from '@codemirror/lang-yaml';
-import type { CursorMetrics } from '../lib/types';
+import type { CursorMetrics, Snippet } from '../lib/types';
+import { createSnippetCompletionSource } from './snippets';
 
 /**
  * Lezer language registry for Markdown fenced code blocks and standalone code files.
@@ -268,6 +271,7 @@ export interface EditorCallbacks {
   onChange: (doc: string) => void;
   onCursorChange: (metrics: CursorMetrics) => void;
   onSave: () => void;
+  getSnippets: () => Snippet[];
 }
 
 export function computeCursorMetrics(state: EditorState): CursorMetrics {
@@ -291,6 +295,7 @@ export function createEditorState(
   callbacks: EditorCallbacks
 ): EditorState {
   const languageCompartment = new Compartment();
+  const snippetSource = createSnippetCompletionSource(callbacks.getSnippets, () => filePath);
 
   return EditorState.create({
     doc,
@@ -306,7 +311,8 @@ export function createEditorState(
       indentOnInput(),
       bracketMatching(),
       closeBrackets(),
-      autocompletion(),
+      EditorState.languageData.of(() => [{ autocomplete: snippetSource }]),
+      autocompletion({ activateOnTyping: true }),
       rectangularSelection(),
       crosshairCursor(),
       highlightSelectionMatches(),
@@ -323,6 +329,8 @@ export function createEditorState(
             return true;
           },
         },
+        { key: 'Tab', run: nextSnippetField },
+        { key: 'Shift-Tab', run: prevSnippetField },
         ...closeBracketsKeymap,
         ...defaultKeymap,
         ...searchKeymap,

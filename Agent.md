@@ -12,7 +12,7 @@ Core product goals:
 - **Git-native collaboration:** Asynchronous teamwork via standard Git branches, diffs, and GitHub/GitLab Pull/Merge Requests — no custom cloud storage or sync server.
 - **Enterprise readiness (Milestone 4):** Offline-verifiable Ed25519 license files, standalone Go + PostgreSQL license portal, NSIS Windows installer, and SHA-256 verified auto-updater.
 
-**Current repository status:** Milestone 1 (MVP) implemented — monorepo scaffolded with Wails v2 + Bun + Svelte 5 + CodeMirror 6 + Goldmark + KaTeX + `fsnotify` file tree & tabs + `data-line` scroll sync + command palette. Ready for Milestone 2 (Snippets, Code Notes with SQLite FTS5, HTML/PDF Export).
+**Current repository status:** Milestones 1 & 2 implemented — monorepo with Wails v2 + Bun + Svelte 5 + CodeMirror 6 + Goldmark + KaTeX + `fsnotify` file tree & tabs + `data-line` scroll sync + command palette + YAML/MD snippets wired to CodeMirror 6 Tab-stops + SQLite FTS5 (`modernc.org/sqlite`) code notes side panel + standalone HTML export (embedded CSS/Chroma/KaTeX) + headless Edge/Chromium PDF export (cover page, TOC, `@page` numbering). Ready for Milestone 3 (Git Workflows, `@codemirror/merge` Diff Viewer, Team Workspaces & GitHub/GitLab Reviews).
 
 ---
 

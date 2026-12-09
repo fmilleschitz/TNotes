@@ -1,5 +1,18 @@
 import * as api from '../lib/api';
-import type { CursorMetrics, FileChangeEvent, FileNode, OpenTab, PaletteMode } from '../lib/types';
+import type {
+  BrowserStatus,
+  CodeNote,
+  CursorMetrics,
+  FileChangeEvent,
+  FileNode,
+  HTMLOptions,
+  OpenTab,
+  PDFOptions,
+  PaletteMode,
+  SidebarView,
+  Snippet,
+  TagCount,
+} from '../lib/types';
 
 export class WorkspaceStore {
   workspaceRoot = $state('');
@@ -11,14 +24,24 @@ export class WorkspaceStore {
   activeTabPath = $state<string | null>(null);
   tabRevisions = $state<Record<string, number>>({});
 
+  // Milestone 2: Snippets (YAML/MD), Code Notes (SQLite FTS5), Export
+  snippets = $state<Snippet[]>([]);
+  codeNotes = $state<CodeNote[]>([]);
+  codeNoteTags = $state<TagCount[]>([]);
+  pdfBrowser = $state<BrowserStatus | null>(null);
+
   showSidebar = $state(true);
+  sidebarView = $state<SidebarView>('files');
   showPreview = $state(true);
   scrollSyncEnabled = $state(true);
-  sidebarWidth = $state(250);
+  sidebarWidth = $state(270);
   editorSplitRatio = $state(0.5);
 
   paletteOpen = $state(false);
   paletteMode = $state<PaletteMode>('files');
+
+  exportModalOpen = $state(false);
+  exportInitialFormat = $state<'html' | 'pdf'>('html');
 
   statusMessage = $state('');
   cursor = $state<CursorMetrics>({
@@ -59,12 +82,23 @@ export class WorkspaceStore {
       this.notify(`Failed to load workspace: ${err instanceof Error ? err.message : String(err)}`);
     }
 
+    await Promise.all([
+      this.refreshSnippets(),
+      this.searchCodeNotes('', '', 'all'),
+      this.refreshCodeNoteTags(),
+      this.detectPDFBrowser(),
+    ]);
+
     this.unsubs.push(
       api.onWorkspaceTreeChanged(() => {
         void this.refreshTree();
+        void this.refreshSnippets();
       }),
       api.onWorkspaceFileChanged((evt) => {
         void this.handleExternalFileEvent(evt);
+        if (evt.path.startsWith('.doceditor/snippets/')) {
+          void this.refreshSnippets();
+        }
       })
     );
   }
@@ -81,12 +115,21 @@ export class WorkspaceStore {
     this.files = files;
   }
 
-  notify(msg: string, durationMs = 2600): void {
+  notify(msg: string, durationMs = 2800): void {
     this.statusMessage = msg;
     if (this.statusTimer) clearTimeout(this.statusTimer);
     this.statusTimer = setTimeout(() => {
       this.statusMessage = '';
     }, durationMs);
+  }
+
+  selectSidebarView(view: SidebarView): void {
+    if (this.showSidebar && this.sidebarView === view) {
+      this.showSidebar = false;
+    } else {
+      this.sidebarView = view;
+      this.showSidebar = true;
+    }
   }
 
   async openWorkspaceDialog(): Promise<void> {
@@ -97,6 +140,7 @@ export class WorkspaceStore {
         this.activeTabPath = null;
         this.expandedDirs = new Set();
         this.applyWorkspace(ws.root, ws.name, ws.files);
+        await this.refreshSnippets();
         this.notify(`Opened workspace: ${ws.name}`);
       }
     } catch (err) {
@@ -231,7 +275,6 @@ export class WorkspaceStore {
     try {
       const created = await api.createFile(relPath);
       await this.refreshTree();
-      // Auto-expand parent folders so the new file is visible in the tree.
       const parts = created.path.split('/');
       if (parts.length > 1) {
         const nextExpanded = new Set(this.expandedDirs);
@@ -279,6 +322,116 @@ export class WorkspaceStore {
       this.notify(`Deleted ${path}`, 2000);
     } catch (err) {
       this.notify(`Delete failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  // --- Snippets (YAML / MD) ---
+
+  async refreshSnippets(): Promise<void> {
+    try {
+      this.snippets = await api.listSnippets();
+    } catch {
+      // Non-fatal on startup.
+    }
+  }
+
+  async saveSnippet(snippet: Snippet): Promise<void> {
+    const saved = await api.saveSnippet(snippet);
+    await this.refreshSnippets();
+    await this.refreshTree();
+    this.notify(`Saved snippet ${saved.trigger} (${saved.format?.toUpperCase() || 'YAML'})`);
+  }
+
+  async deleteSnippet(id: string): Promise<void> {
+    try {
+      await api.deleteSnippet(id);
+      await this.refreshSnippets();
+      await this.refreshTree();
+      this.notify('Deleted snippet');
+    } catch (err) {
+      this.notify(`Delete snippet failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  // --- Code Notes (SQLite FTS5) ---
+
+  async searchCodeNotes(query: string, tag: string, language: string): Promise<void> {
+    try {
+      this.codeNotes = await api.searchCodeNotes(query, tag, language);
+    } catch (err) {
+      this.notify(`Search notes failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  async refreshCodeNoteTags(): Promise<void> {
+    try {
+      this.codeNoteTags = await api.listCodeNoteTags();
+    } catch {
+      // Non-fatal
+    }
+  }
+
+  async saveCodeNote(note: CodeNote): Promise<void> {
+    const saved = await api.saveCodeNote(note);
+    await this.refreshCodeNoteTags();
+    this.notify(`Saved note: ${saved.title}`);
+  }
+
+  async deleteCodeNote(id: string): Promise<void> {
+    try {
+      await api.deleteCodeNote(id);
+      await this.refreshCodeNoteTags();
+      this.notify('Deleted code note');
+    } catch (err) {
+      this.notify(`Delete note failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  async togglePinCodeNote(id: string): Promise<void> {
+    try {
+      const updated = await api.togglePinCodeNote(id);
+      this.codeNotes = this.codeNotes
+        .map((n) => (n.id === updated.id ? updated : n))
+        .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt - a.updatedAt);
+    } catch (err) {
+      this.notify(`Pin toggle failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  // --- Export (HTML / PDF) ---
+
+  async detectPDFBrowser(override = ''): Promise<BrowserStatus> {
+    const status = await api.detectPDFBrowser(override);
+    if (!override) {
+      this.pdfBrowser = status;
+    }
+    return status;
+  }
+
+  openExportModal(format: 'html' | 'pdf'): void {
+    if (!this.activeTab) {
+      this.notify('Open a document before exporting.');
+      return;
+    }
+    this.exportInitialFormat = format;
+    this.exportModalOpen = true;
+  }
+
+  async exportActiveToHTML(opts: HTMLOptions): Promise<void> {
+    const tab = this.activeTab;
+    if (!tab) return;
+    const savedPath = await api.exportHTMLDialog(tab.name, tab.content, opts);
+    if (savedPath) {
+      this.notify(`Exported HTML → ${savedPath}`, 4000);
+    }
+  }
+
+  async exportActiveToPDF(opts: PDFOptions): Promise<void> {
+    const tab = this.activeTab;
+    if (!tab) return;
+    const savedPath = await api.exportPDFDialog(tab.name, tab.content, opts);
+    if (savedPath) {
+      this.notify(`Exported PDF → ${savedPath}`, 4000);
     }
   }
 

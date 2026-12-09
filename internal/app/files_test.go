@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/fmilleschitz/TNotes/internal/snippets"
 )
 
 func TestResolveWorkspacePath_Security(t *testing.T) {
@@ -27,6 +29,7 @@ func TestResolveWorkspacePath_Security(t *testing.T) {
 }
 
 func TestAppWorkspaceFileOperations(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	root := t.TempDir()
 	// Create an ignored directory (.git) and a visible config directory (.doceditor).
 	if err := os.MkdirAll(filepath.Join(root, ".git"), 0o755); err != nil {
@@ -144,12 +147,74 @@ func TestWorkspaceWatcher_DetectsChanges(t *testing.T) {
 }
 
 func TestAppRenderMarkdown(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	application := NewApp()
+	defer application.Shutdown(context.Background())
 	htmlOut, err := application.RenderMarkdown("# Heading\n\n$a^2 + b^2 = c^2$")
 	if err != nil {
 		t.Fatalf("RenderMarkdown failed: %v", err)
 	}
 	if htmlOut == "" {
 		t.Fatal("expected non-empty HTML output")
+	}
+}
+
+func TestAppMilestone2_SnippetsNotesAndHTMLExport(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	root := t.TempDir()
+
+	application := NewApp()
+	defer application.Shutdown(context.Background())
+
+	if _, err := application.OpenWorkspace(root); err != nil {
+		t.Fatalf("OpenWorkspace failed: %v", err)
+	}
+
+	// Snippets
+	saved, err := application.SaveSnippet(snippets.Snippet{
+		Title:    "Go Err Check",
+		Trigger:  "!err",
+		Language: "go",
+		Body:     "if err != nil {\n\treturn ${1:err}\n}",
+		Scope:    snippets.ScopeWorkspace,
+		Format:   snippets.FormatYAML,
+	})
+	if err != nil {
+		t.Fatalf("SaveSnippet failed: %v", err)
+	}
+	allSnippets, err := application.ListSnippets()
+	if err != nil || len(allSnippets) == 0 {
+		t.Fatalf("ListSnippets failed: %v (len=%d)", err, len(allSnippets))
+	}
+	if err := application.DeleteSnippet(saved.ID); err != nil {
+		t.Fatalf("DeleteSnippet failed: %v", err)
+	}
+
+	// Code Notes FTS5
+	note, err := application.SaveCodeNote(snippets.CodeNote{
+		Title:    "Wails Windows Pure Go Build",
+		Language: "bash",
+		Code:     "wails build -clean -platform windows/amd64",
+		Tags:     []string{"wails", "windows"},
+	})
+	if err != nil {
+		t.Fatalf("SaveCodeNote failed: %v", err)
+	}
+	hits, err := application.SearchCodeNotes("windows", "wails", "")
+	if err != nil || len(hits) != 1 || hits[0].ID != note.ID {
+		t.Fatalf("SearchCodeNotes failed: err=%v hits=%+v", err, hits)
+	}
+
+	// Standalone HTML Export
+	outHTML := filepath.Join(root, "out.html")
+	if err := application.ExportHTMLToPath(outHTML, "# Doc\n\n$x^2$", HTMLExportOptions{
+		IncludeMath: true,
+		IncludeTOC:  true,
+		Theme:       "light",
+	}); err != nil {
+		t.Fatalf("ExportHTMLToPath failed: %v", err)
+	}
+	if _, err := os.Stat(outHTML); err != nil {
+		t.Fatalf("expected exported HTML file at %q: %v", outHTML, err)
 	}
 }
