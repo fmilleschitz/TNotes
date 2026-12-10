@@ -8,14 +8,17 @@
     getTopVisibleLine,
     scrollToFractionalLine,
   } from './cmSetup';
-  import type { CursorMetrics, Snippet } from '../lib/types';
+  import type { CursorMetrics, FormattingRules, ReviewComment, Snippet } from '../lib/types';
   import { expandSnippetInView } from './snippets';
+  import { updateReviewComments } from './reviewComments';
 
   interface Props {
     filePath: string;
     content: string;
     revision: number;
     snippets: Snippet[];
+    reviewComments: ReviewComment[];
+    formatting?: FormattingRules;
     onChange: (value: string) => void;
     onCursorChange: (metrics: CursorMetrics) => void;
     onSave: () => void;
@@ -27,6 +30,8 @@
     content,
     revision,
     snippets,
+    reviewComments,
+    formatting,
     onChange,
     onCursorChange,
     onSave,
@@ -55,6 +60,7 @@
       onCursorChange: (metrics) => onCursorChange(metrics),
       onSave: () => onSave(),
       getSnippets: () => snippets,
+      formatting,
     });
   }
 
@@ -70,6 +76,7 @@
       parent: hostEl,
     });
     view.scrollDOM.addEventListener('scroll', handleScroll, { passive: true });
+    updateReviewComments(view, reviewComments);
     onCursorChange(computeCursorMetrics(initialState));
   });
 
@@ -111,10 +118,30 @@
     }
   });
 
+  // Sync PR/MR inline review comments into CodeMirror decorations whenever comments or active file change.
+  $effect(() => {
+    const comments = reviewComments;
+    const _path = filePath;
+    void _path;
+    if (!view) return;
+    updateReviewComments(view, comments);
+  });
+
   export function scrollToLine(line: number): void {
     if (!view) return;
     suppressScrollUntil = performance.now() + 120;
     scrollToFractionalLine(view, line);
+  }
+
+  export function jumpToLine(lineNumber: number): void {
+    if (!view) return;
+    const clamped = Math.max(1, Math.min(view.state.doc.lines, Math.floor(lineNumber)));
+    const line = view.state.doc.line(clamped);
+    view.dispatch({
+      selection: { anchor: line.from },
+      effects: EditorView.scrollIntoView(line.from, { y: 'center' }),
+    });
+    view.focus();
   }
 
   export function dropCachedTab(path: string): void {

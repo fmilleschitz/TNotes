@@ -12,6 +12,8 @@
   import CommandPalette from './components/CommandPalette.svelte';
   import EditorPane from './editor/EditorPane.svelte';
   import PreviewPane from './preview/PreviewPane.svelte';
+  import GitPanel from './git/GitPanel.svelte';
+  import DiffViewer from './git/DiffViewer.svelte';
 
   const store = new WorkspaceStore();
   const RAIL_WIDTH = 44;
@@ -48,6 +50,42 @@
       },
     },
     {
+      id: 'git.diffActive',
+      category: 'Git',
+      label: 'Diff Active File (Side-by-Side)',
+      run: async () => {
+        if (!store.activeTabPath) {
+          store.notify('Open a file first to inspect its Git diff.');
+          return;
+        }
+        await store.openDiff(store.activeTabPath, false);
+      },
+    },
+    {
+      id: 'git.pull',
+      category: 'Git',
+      label: 'Pull from Remote',
+      run: () => store.gitPull(),
+    },
+    {
+      id: 'git.push',
+      category: 'Git',
+      label: 'Push to Remote',
+      run: () => store.gitPush(),
+    },
+    {
+      id: 'git.stageAll',
+      category: 'Git',
+      label: 'Stage All Changes',
+      run: () => store.stageAll(),
+    },
+    {
+      id: 'team.init',
+      category: 'Team',
+      label: 'Initialize Shared .doceditor/ Workspace',
+      run: () => store.initTeamWorkspace(store.workspaceName || 'Team Docs'),
+    },
+    {
       id: 'export.html',
       category: 'Export',
       label: 'Export Active Document as Standalone HTML...',
@@ -69,10 +107,14 @@
     {
       id: 'workspace.refresh',
       category: 'Workspace',
-      label: 'Refresh File Tree & Snippets',
+      label: 'Refresh File Tree, Git & Snippets',
       run: async () => {
-        await store.refreshTree();
-        await store.refreshSnippets();
+        await Promise.all([
+          store.refreshTree(),
+          store.refreshSnippets(),
+          store.refreshGit(),
+          store.refreshTeamConfig(),
+        ]);
       },
     },
     {
@@ -83,6 +125,17 @@
       run: () => {
         store.sidebarView = 'files';
         store.showSidebar = true;
+      },
+    },
+    {
+      id: 'panel.git',
+      category: 'Panel',
+      label: 'Show Git, Reviews & Team Panel',
+      shortcut: 'Ctrl+Shift+G',
+      run: () => {
+        store.sidebarView = 'git';
+        store.showSidebar = true;
+        void store.refreshGit();
       },
     },
     {
@@ -169,6 +222,13 @@
     store.closeTab(path);
   }
 
+  async function handleOpenFileAtLine(path: string, line: number) {
+    await store.openFile(path);
+    setTimeout(() => {
+      editorPane?.jumpToLine(line);
+    }, 30);
+  }
+
   function handleInsertSnippet(snippet: Snippet) {
     if (!store.activeTab || !editorPane) {
       store.notify('Open a document first to insert a snippet.');
@@ -212,6 +272,12 @@
   }
 
   function handleGlobalKeyDown(e: KeyboardEvent) {
+    if (e.key === 'Escape' && store.activeDiff && !store.paletteOpen && !store.exportModalOpen) {
+      e.preventDefault();
+      store.closeDiff();
+      return;
+    }
+
     const mod = e.ctrlKey || e.metaKey;
     if (!mod) return;
 
@@ -231,6 +297,9 @@
     } else if (key === 'e' && e.shiftKey) {
       e.preventDefault();
       store.selectSidebarView('files');
+    } else if (key === 'g' && e.shiftKey) {
+      e.preventDefault();
+      store.selectSidebarView('git');
     } else if (key === 'n' && e.shiftKey) {
       e.preventDefault();
       store.selectSidebarView('notes');
@@ -256,7 +325,7 @@
 
   function handlePointerMove(e: PointerEvent) {
     if (draggingSidebar) {
-      store.sidebarWidth = Math.max(210, Math.min(480, e.clientX - RAIL_WIDTH));
+      store.sidebarWidth = Math.max(220, Math.min(500, e.clientX - RAIL_WIDTH));
     } else if (draggingSplit && splitContainerEl) {
       const rect = splitContainerEl.getBoundingClientRect();
       if (rect.width > 0) {
@@ -299,6 +368,20 @@
         >
           <span class="rail-glyph">📁</span>
           <span class="rail-label">Files</span>
+        </button>
+
+        <button
+          type="button"
+          class="rail-btn"
+          class:active={store.showSidebar && store.sidebarView === 'git'}
+          title="Git, Diff, Reviews & Team Workspace (Ctrl+Shift+G)"
+          onclick={() => store.selectSidebarView('git')}
+        >
+          <span class="rail-glyph">⎇</span>
+          <span class="rail-label">Git</span>
+          {#if store.gitChangeCount > 0}
+            <span class="rail-badge">{store.gitChangeCount > 99 ? '99' : store.gitChangeCount}</span>
+          {/if}
         </button>
 
         <button
@@ -356,6 +439,41 @@
             onCreateFolder={(p) => store.createFolder(p)}
             onDeletePath={(p, isDir) => store.deletePath(p, isDir)}
           />
+        {:else if store.sidebarView === 'git'}
+          <GitPanel
+            summary={store.gitSummary}
+            branches={store.gitBranches}
+            commits={store.gitCommits}
+            busy={store.gitBusy}
+            teamConfig={store.teamConfig}
+            reviewRemote={store.reviewRemote}
+            pullRequests={store.pullRequests}
+            activePR={store.activePR}
+            reviewComments={store.reviewComments}
+            reviewsLoading={store.reviewsLoading}
+            activeFilePath={store.activeTabPath}
+            activeCursorLine={store.cursor.line}
+            onRefreshGit={() => store.refreshGit()}
+            onStageFile={(p) => store.stageFile(p)}
+            onStageAll={() => store.stageAll()}
+            onUnstageFile={(p) => store.unstageFile(p)}
+            onUnstageAll={() => store.unstageAll()}
+            onDiscardFile={(p) => store.discardFile(p)}
+            onCommit={(m) => store.commitStaged(m)}
+            onPull={() => store.gitPull()}
+            onPush={() => store.gitPush()}
+            onCreateBranch={(n, c) => store.createBranch(n, c)}
+            onCheckoutBranch={(n) => store.checkoutBranch(n)}
+            onOpenDiff={(p, s) => store.openDiff(p, s)}
+            onOpenFileAtLine={handleOpenFileAtLine}
+            onInitTeamWorkspace={(name) => store.initTeamWorkspace(name)}
+            onSaveTeamConfig={(cfg) => store.saveTeamConfig(cfg)}
+            onSaveReviewToken={(h, t) => store.saveReviewToken(h, t)}
+            onLoadPRs={(st) => store.loadPullRequests(st)}
+            onCreatePR={(req) => store.createPullRequest(req)}
+            onSelectPR={(pr) => store.selectPullRequest(pr)}
+            onAddReviewComment={(num, path, line, body) => store.addReviewComment(num, path, line, body)}
+          />
         {:else if store.sidebarView === 'notes'}
           <NotesPanel
             notes={store.codeNotes}
@@ -394,150 +512,185 @@
       <TabBar
         tabs={store.tabs}
         activePath={store.activeTabPath}
-        onSelect={(p) => (store.activeTabPath = p)}
+        onSelect={(p) => {
+          store.closeDiff();
+          store.activeTabPath = p;
+        }}
         onClose={handleCloseTab}
         onSave={(p) => void store.saveTab(p)}
       />
 
-      {#if store.activeTab?.externallyModified}
-        <div class="external-banner">
-          <span>
-            <strong>{store.activeTab.name}</strong> changed on disk while you have unsaved edits.
-          </span>
-          <div class="banner-actions">
-            <button
-              type="button"
-              class="banner-btn primary"
-              onclick={() => store.activeTab && void store.reloadTabFromDisk(store.activeTab.path)}
-            >
-              Reload from disk
-            </button>
-            <button
-              type="button"
-              class="banner-btn"
-              onclick={() => store.activeTab && store.dismissExternalChange(store.activeTab.path)}
-            >
-              Keep my edits
-            </button>
+      {#if store.activeDiff}
+        <DiffViewer
+          diff={store.activeDiff}
+          onSwitchMode={(staged) => store.activeDiff && void store.openDiff(store.activeDiff.path, staged)}
+          onStageToggle={() => {
+            if (!store.activeDiff) return;
+            if (store.activeDiff.staged) {
+              void store.unstageFile(store.activeDiff.path);
+            } else {
+              void store.stageFile(store.activeDiff.path);
+            }
+          }}
+          onOpenInEditor={() => {
+            if (!store.activeDiff) return;
+            const path = store.activeDiff.path;
+            store.closeDiff();
+            void store.openFile(path);
+          }}
+          onClose={() => store.closeDiff()}
+        />
+      {:else}
+        {#if store.activeTab?.externallyModified}
+          <div class="external-banner">
+            <span>
+              <strong>{store.activeTab.name}</strong> changed on disk while you have unsaved edits.
+            </span>
+            <div class="banner-actions">
+              <button
+                type="button"
+                class="banner-btn primary"
+                onclick={() => store.activeTab && void store.reloadTabFromDisk(store.activeTab.path)}
+              >
+                Reload from disk
+              </button>
+              <button
+                type="button"
+                class="banner-btn"
+                onclick={() => store.activeTab && store.dismissExternalChange(store.activeTab.path)}
+              >
+                Keep my edits
+              </button>
+            </div>
           </div>
-        </div>
-      {/if}
+        {/if}
 
-      {#if store.activeTab}
-        <div class="split-area" bind:this={splitContainerEl}>
-          <section
-            class="editor-col"
-            style={store.showPreview ? `flex: 0 0 ${(store.editorSplitRatio * 100).toFixed(2)}%` : 'flex: 1 1 100%'}
-          >
-            <EditorPane
-              bind:this={editorPane}
-              filePath={store.activeTab.path}
-              content={store.activeTab.content}
-              revision={store.activeTabRevision}
-              snippets={store.snippets}
-              onChange={(val) => store.updateActiveContent(val)}
-              onCursorChange={(m) => (store.cursor = m)}
-              onSave={() => void store.saveTab()}
-              onUserScroll={handleEditorScroll}
-            />
-          </section>
-
-          {#if store.showPreview}
-            <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-            <div
-              class="v-resizer"
-              role="separator"
-              aria-orientation="vertical"
-              onpointerdown={() => (draggingSplit = true)}
-            ></div>
-
-            <section class="preview-col">
-              <PreviewPane
-                bind:this={previewPane}
+        {#if store.activeTab}
+          <div class="split-area" bind:this={splitContainerEl}>
+            <section
+              class="editor-col"
+              style={store.showPreview ? `flex: 0 0 ${(store.editorSplitRatio * 100).toFixed(2)}%` : 'flex: 1 1 100%'}
+            >
+              <EditorPane
+                bind:this={editorPane}
                 filePath={store.activeTab.path}
                 content={store.activeTab.content}
-                totalLines={store.cursor.lineCount}
-                renderDocument={api.renderDocument}
-                onUserScroll={handlePreviewScroll}
+                revision={store.activeTabRevision}
+                snippets={store.snippets}
+                reviewComments={store.activeFileReviewComments}
+                formatting={store.teamConfig?.formatting}
+                onChange={(val) => store.updateActiveContent(val)}
+                onCursorChange={(m) => (store.cursor = m)}
+                onSave={() => void store.saveTab()}
+                onUserScroll={handleEditorScroll}
               />
             </section>
-          {/if}
-        </div>
-      {:else}
-        <div class="welcome">
-          <div class="welcome-card">
-            <div class="brand-badge">TNotes · Milestone 2</div>
-            <h1>Technical Documentation, Offline-First.</h1>
-            <p class="lead">
-              Markdown + KaTeX live preview, CodeMirror 6 Tab-stop snippets, SQLite FTS5 code notes, and standalone HTML/PDF export.
-            </p>
 
-            <div class="welcome-actions">
-              <button
-                type="button"
-                class="action-btn primary"
-                onclick={() => {
-                  const suffix = Date.now().toString().slice(-4);
-                  void store.createFile(`doc-${suffix}.md`);
-                }}
-              >
-                New Markdown Document
-              </button>
-              <button
-                type="button"
-                class="action-btn"
-                onclick={() => void store.openWorkspaceDialog()}
-              >
-                Open Workspace Folder
-              </button>
-              <button
-                type="button"
-                class="action-btn"
-                onclick={() => store.openPalette('files')}
-              >
-                Quick Open (Ctrl+P)
-              </button>
-            </div>
+            {#if store.showPreview}
+              <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+              <div
+                class="v-resizer"
+                role="separator"
+                aria-orientation="vertical"
+                onpointerdown={() => (draggingSplit = true)}
+              ></div>
 
-            {#if quickDocs.length > 0}
-              <div class="quick-docs">
-                <div class="section-title">Documents in {store.workspaceName}</div>
-                <div class="doc-list">
-                  {#each quickDocs as doc (doc.path)}
-                    <button
-                      type="button"
-                      class="doc-chip"
-                      onclick={() => void store.openFile(doc.path)}
-                    >
-                      <span class="doc-name">{doc.name}</span>
-                      <span class="doc-path">{doc.path}</span>
-                    </button>
-                  {/each}
-                </div>
-              </div>
+              <section class="preview-col">
+                <PreviewPane
+                  bind:this={previewPane}
+                  filePath={store.activeTab.path}
+                  content={store.activeTab.content}
+                  totalLines={store.cursor.lineCount}
+                  renderDocument={api.renderDocument}
+                  onUserScroll={handlePreviewScroll}
+                />
+              </section>
             {/if}
+          </div>
+        {:else}
+          <div class="welcome">
+            <div class="welcome-card">
+              <div class="brand-badge">TNotes · Milestone 3</div>
+              <h1>Technical Documentation, Git-Native &amp; Offline-First.</h1>
+              <p class="lead">
+                Markdown + KaTeX live preview, CodeMirror 6 Tab-stop snippets, SQLite FTS5 code notes, side-by-side Git diffs, shared <code>.doceditor/</code> team workspaces, and GitHub/GitLab inline reviews.
+              </p>
 
-            <div class="shortcuts-grid">
-              <div><kbd>Ctrl+P</kbd> Quick open file</div>
-              <div><kbd>Ctrl+Shift+P</kbd> Command palette</div>
-              <div><kbd>Ctrl+Shift+N</kbd> Code notes (FTS5)</div>
-              <div><kbd>Ctrl+Shift+K</kbd> Snippets (YAML/MD)</div>
-              <div><kbd>Ctrl+E</kbd> Export HTML / PDF</div>
-              <div><kbd>Ctrl+\</kbd> Toggle live preview</div>
+              <div class="welcome-actions">
+                <button
+                  type="button"
+                  class="action-btn primary"
+                  onclick={() => {
+                    const suffix = Date.now().toString().slice(-4);
+                    void store.createFile(`doc-${suffix}.md`);
+                  }}
+                >
+                  New Markdown Document
+                </button>
+                <button
+                  type="button"
+                  class="action-btn"
+                  onclick={() => void store.openWorkspaceDialog()}
+                >
+                  Open Workspace Folder
+                </button>
+                <button
+                  type="button"
+                  class="action-btn"
+                  onclick={() => store.selectSidebarView('git')}
+                >
+                  Git &amp; Reviews (Ctrl+Shift+G)
+                </button>
+              </div>
+
+              {#if quickDocs.length > 0}
+                <div class="quick-docs">
+                  <div class="section-title">Documents in {store.workspaceName}</div>
+                  <div class="doc-list">
+                    {#each quickDocs as doc (doc.path)}
+                      <button
+                        type="button"
+                        class="doc-chip"
+                        onclick={() => void store.openFile(doc.path)}
+                      >
+                        <span class="doc-name">{doc.name}</span>
+                        <span class="doc-path">{doc.path}</span>
+                      </button>
+                    {/each}
+                  </div>
+                </div>
+              {/if}
+
+              <div class="shortcuts-grid">
+                <div><kbd>Ctrl+P</kbd> Quick open file</div>
+                <div><kbd>Ctrl+Shift+P</kbd> Command palette</div>
+                <div><kbd>Ctrl+Shift+G</kbd> Git, Diff &amp; Reviews</div>
+                <div><kbd>Ctrl+Shift+N</kbd> Code notes (FTS5)</div>
+                <div><kbd>Ctrl+Shift+K</kbd> Snippets (YAML/MD)</div>
+                <div><kbd>Ctrl+E</kbd> Export HTML / PDF</div>
+              </div>
             </div>
           </div>
-        </div>
+        {/if}
       {/if}
     </main>
   </div>
 
   <StatusBar
     workspaceName={store.workspaceName}
+    gitSummary={store.gitSummary}
+    activePR={store.activePR}
+    activeFileCommentCount={store.activeFileReviewComments.length}
     activeTab={store.activeTab}
     cursor={store.cursor}
     scrollSyncEnabled={store.scrollSyncEnabled}
     showPreview={store.showPreview}
     statusMessage={store.statusMessage}
+    onOpenGit={() => {
+      store.sidebarView = 'git';
+      store.showSidebar = true;
+      void store.refreshGit();
+    }}
     onToggleScrollSync={() => (store.scrollSyncEnabled = !store.scrollSyncEnabled)}
     onTogglePreview={() => (store.showPreview = !store.showPreview)}
     onOpenExport={() => store.openExportModal('html')}
@@ -559,6 +712,7 @@
     defaultFileName={store.activeTab?.name ?? 'document.md'}
     defaultTitle={activeDocumentTitle}
     browserStatus={store.pdfBrowser}
+    teamConfig={store.teamConfig}
     onDetectBrowser={(override) => store.detectPDFBrowser(override)}
     onExportHTML={(opts) => store.exportActiveToHTML(opts)}
     onExportPDF={(opts) => store.exportActiveToPDF(opts)}
@@ -607,6 +761,7 @@
   }
 
   .rail-btn {
+    position: relative;
     background: transparent;
     border: 1px solid transparent;
     border-radius: 6px;
@@ -645,6 +800,24 @@
     font-size: 9px;
     font-weight: 600;
     letter-spacing: 0.02em;
+  }
+
+  .rail-badge {
+    position: absolute;
+    top: 2px;
+    right: 2px;
+    min-width: 15px;
+    height: 15px;
+    padding: 0 3px;
+    border-radius: 999px;
+    background: var(--accent);
+    color: #082f49;
+    font-size: 9px;
+    font-weight: 800;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    line-height: 1;
   }
 
   .sidebar-col {
@@ -765,6 +938,12 @@
     color: var(--text-secondary);
     line-height: 1.6;
     font-size: 13.5px;
+  }
+
+  .lead code {
+    font-family: var(--font-mono);
+    color: var(--accent);
+    font-size: 12px;
   }
 
   .welcome-actions {

@@ -218,3 +218,61 @@ func TestAppMilestone2_SnippetsNotesAndHTMLExport(t *testing.T) {
 		t.Fatalf("expected exported HTML file at %q: %v", outHTML, err)
 	}
 }
+
+func TestAppMilestone3_TeamWorkspaceAndFormattingOnSave(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	root := t.TempDir()
+
+	application := NewApp()
+	defer application.Shutdown(context.Background())
+
+	if _, err := application.OpenWorkspace(root); err != nil {
+		t.Fatalf("OpenWorkspace failed: %v", err)
+	}
+
+	cfg, err := application.InitTeamWorkspace("Docs Team")
+	if err != nil {
+		t.Fatalf("InitTeamWorkspace failed: %v", err)
+	}
+	if !cfg.Initialized || cfg.Name != "Docs Team" {
+		t.Fatalf("unexpected team config: %+v", cfg)
+	}
+
+	// SaveFile should apply TrimTrailingWhitespace & InsertFinalNewline when .doceditor is active.
+	if err := application.SaveFile("clean.md", "# Hello   \nWorld\t"); err != nil {
+		t.Fatalf("SaveFile failed: %v", err)
+	}
+	readBack, err := application.ReadFile("clean.md")
+	if err != nil {
+		t.Fatalf("ReadFile failed: %v", err)
+	}
+	if readBack.Content != "# Hello\nWorld\n" {
+		t.Fatalf("expected formatted file content, got %q", readBack.Content)
+	}
+
+	// ExportHTML should automatically embed `.doceditor/templates/team-print.css`.
+	outHTML := filepath.Join(root, "team.html")
+	if err := application.ExportHTMLToPath(outHTML, "# Team Doc", HTMLExportOptions{Theme: "light"}); err != nil {
+		t.Fatalf("ExportHTMLToPath failed: %v", err)
+	}
+	htmlBytes, err := os.ReadFile(outHTML)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !contains(string(htmlBytes), "Shared TNotes Export & Print CSS") {
+		t.Fatalf("expected team custom CSS to be embedded in HTML export")
+	}
+}
+
+func contains(s, substr string) bool {
+	return len(substr) == 0 || (len(s) >= len(substr) && indexOf(s, substr) >= 0)
+}
+
+func indexOf(s, substr string) int {
+	for i := 0; i+len(substr) <= len(s); i++ {
+		if s[i:i+len(substr)] == substr {
+			return i
+		}
+	}
+	return -1
+}

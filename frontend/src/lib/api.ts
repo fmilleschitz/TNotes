@@ -1,16 +1,30 @@
 import * as WailsApp from '../../wailsjs/go/app/App';
-import { app as appModels, snippets as snippetModels } from '../../wailsjs/go/models';
+import {
+  app as appModels,
+  git as gitModels,
+  snippets as snippetModels,
+  workspace as workspaceModels,
+} from '../../wailsjs/go/models';
 import { EventsOn } from '../../wailsjs/runtime/runtime';
 import type {
   BrowserStatus,
   CodeNote,
+  CreatePRRequest,
   FileChangeEvent,
   FileContent,
   FileNode,
+  GitBranchInfo,
+  GitCommitInfo,
+  GitFileDiff,
+  GitRepoSummary,
   HTMLOptions,
   PDFOptions,
+  PullRequest,
+  ReviewComment,
+  ReviewRemoteInfo,
   Snippet,
   TagCount,
+  TeamConfig,
   WorkspaceInfo,
 } from './types';
 
@@ -176,6 +190,158 @@ export async function exportPDFDialog(
   opts: PDFOptions
 ): Promise<string> {
   return WailsApp.ExportPDFDialog(defaultName, markdown, appModels.PDFExportOptions.createFrom(opts));
+}
+
+// --- Milestone 3: Git Core Workflows ---
+
+export async function gitSummary(): Promise<GitRepoSummary> {
+  if (!isWailsRuntime()) {
+    return {
+      gitAvailable: false,
+      isRepo: false,
+      root: '',
+      branch: '',
+      ahead: 0,
+      behind: 0,
+      detached: false,
+      files: [],
+      clean: true,
+    };
+  }
+  const sum = await WailsApp.GitSummary();
+  return {
+    gitAvailable: Boolean(sum.gitAvailable),
+    isRepo: Boolean(sum.isRepo),
+    root: sum.root ?? '',
+    branch: sum.branch ?? '',
+    upstream: sum.upstream,
+    ahead: sum.ahead ?? 0,
+    behind: sum.behind ?? 0,
+    detached: Boolean(sum.detached),
+    remoteName: sum.remoteName,
+    remoteUrl: sum.remoteUrl,
+    files: (sum.files ?? []) as GitRepoSummary['files'],
+    clean: Boolean(sum.clean),
+  };
+}
+
+export async function gitBranches(): Promise<GitBranchInfo[]> {
+  if (!isWailsRuntime()) return [];
+  const items = await WailsApp.GitBranches();
+  return (items ?? []) as GitBranchInfo[];
+}
+
+export async function gitCreateBranch(name: string, checkout = true): Promise<void> {
+  await WailsApp.GitCreateBranch(name, checkout);
+}
+
+export async function gitCheckoutBranch(name: string): Promise<void> {
+  await WailsApp.GitCheckoutBranch(name);
+}
+
+export async function gitStageFile(relPath: string): Promise<void> {
+  await WailsApp.GitStageFile(relPath);
+}
+
+export async function gitStageAll(): Promise<void> {
+  await WailsApp.GitStageAll();
+}
+
+export async function gitUnstageFile(relPath: string): Promise<void> {
+  await WailsApp.GitUnstageFile(relPath);
+}
+
+export async function gitUnstageAll(): Promise<void> {
+  await WailsApp.GitUnstageAll();
+}
+
+export async function gitDiscardFile(relPath: string): Promise<void> {
+  await WailsApp.GitDiscardFile(relPath);
+}
+
+export async function gitCommit(message: string): Promise<GitCommitInfo> {
+  const c = await WailsApp.GitCommit(message);
+  return c as GitCommitInfo;
+}
+
+export async function gitPull(): Promise<string> {
+  return WailsApp.GitPull();
+}
+
+export async function gitPush(setUpstream: boolean): Promise<string> {
+  return WailsApp.GitPush(setUpstream);
+}
+
+export async function gitRecentCommits(limit = 12): Promise<GitCommitInfo[]> {
+  if (!isWailsRuntime()) return [];
+  const list = await WailsApp.GitRecentCommits(limit);
+  return (list ?? []) as GitCommitInfo[];
+}
+
+export async function gitFileDiff(relPath: string, staged: boolean): Promise<GitFileDiff> {
+  const diff = await WailsApp.GitFileDiff(relPath, staged);
+  return diff as GitFileDiff;
+}
+
+// --- Milestone 3: Shared Team Workspaces (.doceditor/) ---
+
+export async function getTeamConfig(): Promise<TeamConfig | null> {
+  if (!isWailsRuntime()) return null;
+  const cfg = await WailsApp.GetTeamConfig();
+  return cfg as TeamConfig;
+}
+
+export async function initTeamWorkspace(teamName: string): Promise<TeamConfig> {
+  const cfg = await WailsApp.InitTeamWorkspace(teamName);
+  return cfg as TeamConfig;
+}
+
+export async function saveTeamConfig(cfg: TeamConfig): Promise<TeamConfig> {
+  const saved = await WailsApp.SaveTeamConfig(workspaceModels.TeamConfig.createFrom(cfg));
+  return saved as TeamConfig;
+}
+
+// --- Milestone 3: GitHub & GitLab Review Workflows ---
+
+export async function getReviewRemote(): Promise<ReviewRemoteInfo | null> {
+  if (!isWailsRuntime()) return null;
+  try {
+    const info = await WailsApp.GetReviewRemote();
+    return info as ReviewRemoteInfo;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveReviewToken(host: string, token: string): Promise<void> {
+  await WailsApp.SaveReviewToken(host, token);
+}
+
+export async function listPullRequests(state = 'open'): Promise<PullRequest[]> {
+  if (!isWailsRuntime()) return [];
+  const prs = await WailsApp.ListPullRequests(state);
+  return (prs ?? []) as PullRequest[];
+}
+
+export async function createPullRequest(req: CreatePRRequest): Promise<PullRequest> {
+  const pr = await WailsApp.CreatePullRequest(gitModels.CreatePRRequest.createFrom(req));
+  return pr as PullRequest;
+}
+
+export async function listReviewComments(prNumber: number): Promise<ReviewComment[]> {
+  if (!isWailsRuntime()) return [];
+  const comments = await WailsApp.ListReviewComments(prNumber);
+  return (comments ?? []) as ReviewComment[];
+}
+
+export async function addReviewComment(
+  prNumber: number,
+  filePath: string,
+  line: number,
+  body: string
+): Promise<ReviewComment> {
+  const comment = await WailsApp.AddReviewComment(prNumber, filePath, line, body);
+  return comment as ReviewComment;
 }
 
 export function onWorkspaceTreeChanged(handler: () => void): () => void {

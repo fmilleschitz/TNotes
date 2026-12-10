@@ -161,6 +161,263 @@ export namespace app {
 
 }
 
+export namespace git {
+	
+	export class BranchInfo {
+	    name: string;
+	    current: boolean;
+	    upstream?: string;
+	    lastCommit?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new BranchInfo(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.name = source["name"];
+	        this.current = source["current"];
+	        this.upstream = source["upstream"];
+	        this.lastCommit = source["lastCommit"];
+	    }
+	}
+	export class CommitInfo {
+	    hash: string;
+	    shortHash: string;
+	    subject: string;
+	    author: string;
+	    date: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new CommitInfo(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.hash = source["hash"];
+	        this.shortHash = source["shortHash"];
+	        this.subject = source["subject"];
+	        this.author = source["author"];
+	        this.date = source["date"];
+	    }
+	}
+	export class CreatePRRequest {
+	    title: string;
+	    description: string;
+	    sourceBranch: string;
+	    targetBranch: string;
+	    draft: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new CreatePRRequest(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.title = source["title"];
+	        this.description = source["description"];
+	        this.sourceBranch = source["sourceBranch"];
+	        this.targetBranch = source["targetBranch"];
+	        this.draft = source["draft"];
+	    }
+	}
+	export class FileDiff {
+	    path: string;
+	    original: string;
+	    modified: string;
+	    originalLabel: string;
+	    modifiedLabel: string;
+	    staged: boolean;
+	    isBinary: boolean;
+	    isNew: boolean;
+	    isDeleted: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new FileDiff(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.path = source["path"];
+	        this.original = source["original"];
+	        this.modified = source["modified"];
+	        this.originalLabel = source["originalLabel"];
+	        this.modifiedLabel = source["modifiedLabel"];
+	        this.staged = source["staged"];
+	        this.isBinary = source["isBinary"];
+	        this.isNew = source["isNew"];
+	        this.isDeleted = source["isDeleted"];
+	    }
+	}
+	export class FileStatus {
+	    path: string;
+	    origPath?: string;
+	    index: string;
+	    workDir: string;
+	    staged: boolean;
+	    unstaged: boolean;
+	    untracked: boolean;
+	    conflict: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new FileStatus(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.path = source["path"];
+	        this.origPath = source["origPath"];
+	        this.index = source["index"];
+	        this.workDir = source["workDir"];
+	        this.staged = source["staged"];
+	        this.unstaged = source["unstaged"];
+	        this.untracked = source["untracked"];
+	        this.conflict = source["conflict"];
+	    }
+	}
+	export class PullRequest {
+	    number: number;
+	    title: string;
+	    description: string;
+	    state: string;
+	    author: string;
+	    sourceBranch: string;
+	    targetBranch: string;
+	    url: string;
+	    draft: boolean;
+	    updatedAt: string;
+	    headSha?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new PullRequest(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.number = source["number"];
+	        this.title = source["title"];
+	        this.description = source["description"];
+	        this.state = source["state"];
+	        this.author = source["author"];
+	        this.sourceBranch = source["sourceBranch"];
+	        this.targetBranch = source["targetBranch"];
+	        this.url = source["url"];
+	        this.draft = source["draft"];
+	        this.updatedAt = source["updatedAt"];
+	        this.headSha = source["headSha"];
+	    }
+	}
+	export class RemoteInfo {
+	    provider: string;
+	    host: string;
+	    apiBaseUrl: string;
+	    owner: string;
+	    repo: string;
+	    projectPath: string;
+	    webUrl: string;
+	    hasToken: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new RemoteInfo(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.provider = source["provider"];
+	        this.host = source["host"];
+	        this.apiBaseUrl = source["apiBaseUrl"];
+	        this.owner = source["owner"];
+	        this.repo = source["repo"];
+	        this.projectPath = source["projectPath"];
+	        this.webUrl = source["webUrl"];
+	        this.hasToken = source["hasToken"];
+	    }
+	}
+	export class RepoSummary {
+	    gitAvailable: boolean;
+	    isRepo: boolean;
+	    root: string;
+	    branch: string;
+	    upstream?: string;
+	    ahead: number;
+	    behind: number;
+	    detached: boolean;
+	    remoteName?: string;
+	    remoteUrl?: string;
+	    files: FileStatus[];
+	    clean: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new RepoSummary(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.gitAvailable = source["gitAvailable"];
+	        this.isRepo = source["isRepo"];
+	        this.root = source["root"];
+	        this.branch = source["branch"];
+	        this.upstream = source["upstream"];
+	        this.ahead = source["ahead"];
+	        this.behind = source["behind"];
+	        this.detached = source["detached"];
+	        this.remoteName = source["remoteName"];
+	        this.remoteUrl = source["remoteUrl"];
+	        this.files = this.convertValues(source["files"], FileStatus);
+	        this.clean = source["clean"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class ReviewComment {
+	    id: string;
+	    path: string;
+	    line: number;
+	    side: string;
+	    author: string;
+	    body: string;
+	    createdAt: string;
+	    resolved: boolean;
+	    discussionId?: string;
+	    url?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new ReviewComment(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.path = source["path"];
+	        this.line = source["line"];
+	        this.side = source["side"];
+	        this.author = source["author"];
+	        this.body = source["body"];
+	        this.createdAt = source["createdAt"];
+	        this.resolved = source["resolved"];
+	        this.discussionId = source["discussionId"];
+	        this.url = source["url"];
+	    }
+	}
+
+}
+
 export namespace snippets {
 	
 	export class CodeNote {
@@ -234,6 +491,117 @@ export namespace snippets {
 	        this.tag = source["tag"];
 	        this.count = source["count"];
 	    }
+	}
+
+}
+
+export namespace workspace {
+	
+	export class ExportDefaults {
+	    theme: string;
+	    pageSize: string;
+	    author?: string;
+	    includeCover: boolean;
+	    includeToc: boolean;
+	    includeMath: boolean;
+	    customCss?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new ExportDefaults(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.theme = source["theme"];
+	        this.pageSize = source["pageSize"];
+	        this.author = source["author"];
+	        this.includeCover = source["includeCover"];
+	        this.includeToc = source["includeToc"];
+	        this.includeMath = source["includeMath"];
+	        this.customCss = source["customCss"];
+	    }
+	}
+	export class FormattingRules {
+	    tabSize: number;
+	    insertSpaces: boolean;
+	    lineWrapping: boolean;
+	    trimTrailingWhitespace: boolean;
+	    insertFinalNewline: boolean;
+	    maxLineLength?: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new FormattingRules(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.tabSize = source["tabSize"];
+	        this.insertSpaces = source["insertSpaces"];
+	        this.lineWrapping = source["lineWrapping"];
+	        this.trimTrailingWhitespace = source["trimTrailingWhitespace"];
+	        this.insertFinalNewline = source["insertFinalNewline"];
+	        this.maxLineLength = source["maxLineLength"];
+	    }
+	}
+	export class ReviewSettings {
+	    provider?: string;
+	    baseUrl?: string;
+	    defaultTarget?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new ReviewSettings(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.provider = source["provider"];
+	        this.baseUrl = source["baseUrl"];
+	        this.defaultTarget = source["defaultTarget"];
+	    }
+	}
+	export class TeamConfig {
+	    initialized: boolean;
+	    configPath?: string;
+	    name?: string;
+	    formatting: FormattingRules;
+	    export: ExportDefaults;
+	    review: ReviewSettings;
+	    templates: string[];
+	    teamSnippetCount: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new TeamConfig(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.initialized = source["initialized"];
+	        this.configPath = source["configPath"];
+	        this.name = source["name"];
+	        this.formatting = this.convertValues(source["formatting"], FormattingRules);
+	        this.export = this.convertValues(source["export"], ExportDefaults);
+	        this.review = this.convertValues(source["review"], ReviewSettings);
+	        this.templates = source["templates"];
+	        this.teamSnippetCount = source["teamSnippetCount"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
 	}
 
 }

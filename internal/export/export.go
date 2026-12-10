@@ -23,6 +23,7 @@ type HTMLOptions struct {
 	IncludeMath bool   `json:"includeMath"`
 	IncludeTOC  bool   `json:"includeToc"`
 	Theme       string `json:"theme"` // "light" (default) or "dark"
+	CustomCSS   string `json:"customCss,omitempty"`
 }
 
 // PDFOptions configures headless Edge/Chromium PDF export.
@@ -36,6 +37,7 @@ type PDFOptions struct {
 	IncludeMath     bool   `json:"includeMath"`
 	PageSize        string `json:"pageSize,omitempty"` // "A4" (default) or "Letter"
 	BrowserOverride string `json:"browserOverride,omitempty"`
+	CustomCSS       string `json:"customCss,omitempty"`
 }
 
 // Exporter converts rendered document content to portable HTML and PDF outputs.
@@ -107,6 +109,7 @@ func (s *Service) BuildStandaloneHTML(ctx context.Context, markdown string, opts
 		HasKaTeX:     embedKaTeX && katexCSS != "" && katexJS != "",
 		KaTeXCSS:     template.CSS(katexCSS),
 		KaTeXJS:      template.JS(katexJS),
+		CustomCSS:    template.CSS(opts.CustomCSS),
 		PageTitleCSS: escapeCSSString(title),
 	})
 }
@@ -162,6 +165,7 @@ func (s *Service) BuildPDFHTML(ctx context.Context, markdown string, opts PDFOpt
 		HasKaTeX:     embedKaTeX && katexCSS != "" && katexJS != "",
 		KaTeXCSS:     template.CSS(katexCSS),
 		KaTeXJS:      template.JS(katexJS),
+		CustomCSS:    template.CSS(opts.CustomCSS),
 		PageTitleCSS: escapeCSSString(title),
 	})
 }
@@ -231,6 +235,7 @@ type docTemplateData struct {
 	HasKaTeX     bool
 	KaTeXCSS     template.CSS
 	KaTeXJS      template.JS
+	CustomCSS    template.CSS
 	PageTitleCSS string
 }
 
@@ -647,6 +652,9 @@ var standaloneTemplate = template.Must(template.New("tnotes-export").Parse(`<!do
       a { color: #0284c7; }
     }
   </style>
+  {{- if .CustomCSS }}
+  <style>{{.CustomCSS}}</style>
+  {{- end }}
 </head>
 <body>
   <main class="doc-container">

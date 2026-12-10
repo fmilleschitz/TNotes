@@ -22,6 +22,7 @@ export default defineConfig({
             '@codemirror/search',
             '@codemirror/autocomplete',
             '@codemirror/lang-markdown',
+            '@codemirror/merge',
           ],
           katex: ['katex'],
         },

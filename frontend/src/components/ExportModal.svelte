@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { BrowserStatus, HTMLOptions, PDFOptions } from '../lib/types';
+  import type { BrowserStatus, HTMLOptions, PDFOptions, TeamConfig } from '../lib/types';
 
   interface Props {
     open: boolean;
@@ -7,6 +7,7 @@
     defaultFileName: string;
     defaultTitle: string;
     browserStatus: BrowserStatus | null;
+    teamConfig: TeamConfig | null;
     onDetectBrowser: (override: string) => Promise<BrowserStatus>;
     onExportHTML: (opts: HTMLOptions) => Promise<void>;
     onExportPDF: (opts: PDFOptions) => Promise<void>;
@@ -19,6 +20,7 @@
     defaultFileName,
     defaultTitle,
     browserStatus,
+    teamConfig,
     onDetectBrowser,
     onExportHTML,
     onExportPDF,
@@ -45,6 +47,14 @@
       title = defaultTitle;
       errorMsg = '';
       localBrowser = browserStatus;
+      if (teamConfig?.initialized) {
+        if (!author && teamConfig.export.author) author = teamConfig.export.author;
+        theme = teamConfig.export.theme === 'dark' ? 'dark' : 'light';
+        pageSize = teamConfig.export.pageSize === 'Letter' ? 'Letter' : 'A4';
+        includeCover = teamConfig.export.includeCover;
+        includeToc = teamConfig.export.includeToc;
+        includeMath = teamConfig.export.includeMath;
+      }
       if (!localBrowser) {
         void onDetectBrowser(browserOverride).then((st) => {
           localBrowser = st;
@@ -197,6 +207,12 @@
                 Check
               </button>
             </div>
+          </div>
+        {/if}
+
+        {#if teamConfig?.initialized && teamConfig.export.customCss}
+          <div class="team-css-note">
+            Using team template CSS: <code>.doceditor/templates/{teamConfig.export.customCss}</code>
           </div>
         {/if}
 
@@ -448,5 +464,19 @@
   .btn:disabled {
     opacity: 0.45;
     cursor: not-allowed;
+  }
+
+  .team-css-note {
+    font-size: 11.5px;
+    color: var(--success);
+    background: rgba(52, 211, 153, 0.08);
+    border: 1px solid rgba(52, 211, 153, 0.25);
+    border-radius: 6px;
+    padding: 6px 10px;
+  }
+
+  .team-css-note code {
+    font-family: var(--font-mono);
+    font-size: 11px;
   }
 </style>

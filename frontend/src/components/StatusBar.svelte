@@ -1,14 +1,18 @@
 <script lang="ts">
-  import type { CursorMetrics, OpenTab } from '../lib/types';
+  import type { CursorMetrics, GitRepoSummary, OpenTab, PullRequest } from '../lib/types';
   import { languageLabelForFile } from '../editor/cmSetup';
 
   interface Props {
     workspaceName: string;
+    gitSummary: GitRepoSummary;
+    activePR: PullRequest | null;
+    activeFileCommentCount: number;
     activeTab: OpenTab | null;
     cursor: CursorMetrics;
     scrollSyncEnabled: boolean;
     showPreview: boolean;
     statusMessage: string;
+    onOpenGit: () => void;
     onToggleScrollSync: () => void;
     onTogglePreview: () => void;
     onOpenExport: () => void;
@@ -17,11 +21,15 @@
 
   let {
     workspaceName,
+    gitSummary,
+    activePR,
+    activeFileCommentCount,
     activeTab,
     cursor,
     scrollSyncEnabled,
     showPreview,
     statusMessage,
+    onOpenGit,
     onToggleScrollSync,
     onTogglePreview,
     onOpenExport,
@@ -34,6 +42,28 @@
 <footer class="statusbar">
   <div class="left">
     <span class="badge workspace">{workspaceName || 'No Workspace'}</span>
+    {#if gitSummary.isRepo}
+      <button
+        type="button"
+        class="branch-btn"
+        onclick={onOpenGit}
+        title="Open Git & Team Panel (Ctrl+Shift+G)"
+      >
+        ⎇ {gitSummary.branch || 'detached'}
+        {#if gitSummary.ahead > 0}↑{gitSummary.ahead}{/if}
+        {#if gitSummary.behind > 0}↓{gitSummary.behind}{/if}
+      </button>
+    {/if}
+    {#if activePR}
+      <button
+        type="button"
+        class="pr-btn"
+        onclick={onOpenGit}
+        title={`Active review: #${activePR.number} ${activePR.title}`}
+      >
+        PR #{activePR.number}{activeFileCommentCount > 0 ? ` · 💬${activeFileCommentCount}` : ''}
+      </button>
+    {/if}
     {#if activeTab}
       <span class="filepath" title={activeTab.path}>{activeTab.path}</span>
       {#if activeTab.dirty}
@@ -184,6 +214,29 @@
   }
 
   .status-btn.active {
+    color: var(--accent);
+    background: var(--accent-soft);
+  }
+
+  .branch-btn,
+  .pr-btn {
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    padding: 1px 6px;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    cursor: pointer;
+    color: var(--text-secondary);
+  }
+
+  .branch-btn:hover,
+  .pr-btn:hover {
+    background: var(--bg-hover);
+    color: var(--text-primary);
+  }
+
+  .pr-btn {
     color: var(--accent);
     background: var(--accent-soft);
   }

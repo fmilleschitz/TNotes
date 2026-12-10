@@ -44,7 +44,7 @@ export interface CursorMetrics {
 }
 
 export type PaletteMode = 'files' | 'commands';
-export type SidebarView = 'files' | 'notes' | 'snippets';
+export type SidebarView = 'files' | 'notes' | 'snippets' | 'git';
 
 export interface CommandItem {
   id: string;
@@ -110,4 +110,141 @@ export interface BrowserStatus {
   path: string;
   name: string;
   isWslWindows?: boolean;
+}
+
+// --- Milestone 3: Git, Diff, Team Workspaces (.doceditor/) & Review APIs ---
+
+export interface GitFileStatus {
+  path: string;
+  origPath?: string;
+  index: string;
+  workDir: string;
+  staged: boolean;
+  unstaged: boolean;
+  untracked: boolean;
+  conflict: boolean;
+}
+
+export interface GitRepoSummary {
+  gitAvailable: boolean;
+  isRepo: boolean;
+  root: string;
+  branch: string;
+  upstream?: string;
+  ahead: number;
+  behind: number;
+  detached: boolean;
+  remoteName?: string;
+  remoteUrl?: string;
+  files: GitFileStatus[];
+  clean: boolean;
+}
+
+export interface GitBranchInfo {
+  name: string;
+  current: boolean;
+  upstream?: string;
+  lastCommit?: string;
+}
+
+export interface GitCommitInfo {
+  hash: string;
+  shortHash: string;
+  subject: string;
+  author: string;
+  date: string;
+}
+
+export interface GitFileDiff {
+  path: string;
+  original: string;
+  modified: string;
+  originalLabel: string;
+  modifiedLabel: string;
+  staged: boolean;
+  isBinary: boolean;
+  isNew: boolean;
+  isDeleted: boolean;
+}
+
+export interface FormattingRules {
+  tabSize: number;
+  insertSpaces: boolean;
+  lineWrapping: boolean;
+  trimTrailingWhitespace: boolean;
+  insertFinalNewline: boolean;
+  maxLineLength?: number;
+}
+
+export interface ExportDefaults {
+  theme: string;
+  pageSize: string;
+  author?: string;
+  includeCover: boolean;
+  includeToc: boolean;
+  includeMath: boolean;
+  customCss?: string;
+}
+
+export interface ReviewSettings {
+  provider?: string;
+  baseUrl?: string;
+  defaultTarget?: string;
+}
+
+export interface TeamConfig {
+  initialized: boolean;
+  configPath?: string;
+  name?: string;
+  formatting: FormattingRules;
+  export: ExportDefaults;
+  review: ReviewSettings;
+  templates: string[];
+  teamSnippetCount: number;
+}
+
+export interface ReviewRemoteInfo {
+  provider: 'github' | 'gitlab' | string;
+  host: string;
+  apiBaseUrl: string;
+  owner: string;
+  repo: string;
+  projectPath: string;
+  webUrl: string;
+  hasToken: boolean;
+}
+
+export interface PullRequest {
+  number: number;
+  title: string;
+  description: string;
+  state: string;
+  author: string;
+  sourceBranch: string;
+  targetBranch: string;
+  url: string;
+  draft: boolean;
+  updatedAt: string;
+  headSha?: string;
+}
+
+export interface CreatePRRequest {
+  title: string;
+  description: string;
+  sourceBranch: string;
+  targetBranch: string;
+  draft: boolean;
+}
+
+export interface ReviewComment {
+  id: string;
+  path: string;
+  line: number;
+  side: string;
+  author: string;
+  body: string;
+  createdAt: string;
+  resolved: boolean;
+  discussionId?: string;
+  url?: string;
 }

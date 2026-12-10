@@ -51,8 +51,9 @@ import { json } from '@codemirror/lang-json';
 import { html } from '@codemirror/lang-html';
 import { css } from '@codemirror/lang-css';
 import { yaml } from '@codemirror/lang-yaml';
-import type { CursorMetrics, Snippet } from '../lib/types';
+import type { CursorMetrics, FormattingRules, Snippet } from '../lib/types';
 import { createSnippetCompletionSource } from './snippets';
+import { reviewCommentsExtension } from './reviewComments';
 
 /**
  * Lezer language registry for Markdown fenced code blocks and standalone code files.
@@ -168,7 +169,7 @@ export function languageLabelForFile(filePath: string): string {
   return matched ? matched.name : ext.toUpperCase();
 }
 
-const tnotesHighlightStyle = HighlightStyle.define([
+export const tnotesHighlightStyle = HighlightStyle.define([
   { tag: tags.heading1, color: '#93c5fd', fontWeight: '700', fontSize: '1.28em' },
   { tag: tags.heading2, color: '#a5b4fc', fontWeight: '700', fontSize: '1.16em' },
   { tag: tags.heading3, color: '#c4b5fd', fontWeight: '600', fontSize: '1.08em' },
@@ -193,7 +194,7 @@ const tnotesHighlightStyle = HighlightStyle.define([
   { tag: tags.processingInstruction, color: '#64748b' },
 ]);
 
-const tnotesEditorTheme = EditorView.theme(
+export const tnotesEditorTheme = EditorView.theme(
   {
     '&': {
       height: '100%',
@@ -272,6 +273,7 @@ export interface EditorCallbacks {
   onCursorChange: (metrics: CursorMetrics) => void;
   onSave: () => void;
   getSnippets: () => Snippet[];
+  formatting?: FormattingRules;
 }
 
 export function computeCursorMetrics(state: EditorState): CursorMetrics {
@@ -296,59 +298,65 @@ export function createEditorState(
 ): EditorState {
   const languageCompartment = new Compartment();
   const snippetSource = createSnippetCompletionSource(callbacks.getSnippets, () => filePath);
+  const tabSize = callbacks.formatting?.tabSize ?? 2;
+  const lineWrapping = callbacks.formatting?.lineWrapping ?? true;
 
-  return EditorState.create({
-    doc,
-    extensions: [
-      lineNumbers(),
-      highlightActiveLineGutter(),
-      highlightActiveLine(),
-      history(),
-      foldGutter(),
-      drawSelection(),
-      dropCursor(),
-      EditorState.allowMultipleSelections.of(true),
-      indentOnInput(),
-      bracketMatching(),
-      closeBrackets(),
-      EditorState.languageData.of(() => [{ autocomplete: snippetSource }]),
-      autocompletion({ activateOnTyping: true }),
-      rectangularSelection(),
-      crosshairCursor(),
-      highlightSelectionMatches(),
-      EditorView.lineWrapping,
-      languageCompartment.of(languageExtensionForFile(filePath)),
-      syntaxHighlighting(tnotesHighlightStyle),
-      tnotesEditorTheme,
-      keymap.of([
-        {
-          key: 'Mod-s',
-          preventDefault: true,
-          run: () => {
-            callbacks.onSave();
-            return true;
-          },
+  const extensions: Extension[] = [
+    lineNumbers(),
+    highlightActiveLineGutter(),
+    highlightActiveLine(),
+    history(),
+    foldGutter(),
+    drawSelection(),
+    dropCursor(),
+    EditorState.allowMultipleSelections.of(true),
+    EditorState.tabSize.of(tabSize),
+    indentOnInput(),
+    bracketMatching(),
+    closeBrackets(),
+    EditorState.languageData.of(() => [{ autocomplete: snippetSource }]),
+    autocompletion({ activateOnTyping: true }),
+    rectangularSelection(),
+    crosshairCursor(),
+    highlightSelectionMatches(),
+    reviewCommentsExtension(),
+    languageCompartment.of(languageExtensionForFile(filePath)),
+    syntaxHighlighting(tnotesHighlightStyle),
+    tnotesEditorTheme,
+    keymap.of([
+      {
+        key: 'Mod-s',
+        preventDefault: true,
+        run: () => {
+          callbacks.onSave();
+          return true;
         },
-        { key: 'Tab', run: nextSnippetField },
-        { key: 'Shift-Tab', run: prevSnippetField },
-        ...closeBracketsKeymap,
-        ...defaultKeymap,
-        ...searchKeymap,
-        ...historyKeymap,
-        ...foldKeymap,
-        ...completionKeymap,
-        indentWithTab,
-      ]),
-      EditorView.updateListener.of((update) => {
-        if (update.docChanged) {
-          callbacks.onChange(update.state.doc.toString());
-        }
-        if (update.docChanged || update.selectionSet) {
-          callbacks.onCursorChange(computeCursorMetrics(update.state));
-        }
-      }),
-    ],
-  });
+      },
+      { key: 'Tab', run: nextSnippetField },
+      { key: 'Shift-Tab', run: prevSnippetField },
+      ...closeBracketsKeymap,
+      ...defaultKeymap,
+      ...searchKeymap,
+      ...historyKeymap,
+      ...foldKeymap,
+      ...completionKeymap,
+      indentWithTab,
+    ]),
+    EditorView.updateListener.of((update) => {
+      if (update.docChanged) {
+        callbacks.onChange(update.state.doc.toString());
+      }
+      if (update.docChanged || update.selectionSet) {
+        callbacks.onCursorChange(computeCursorMetrics(update.state));
+      }
+    }),
+  ];
+
+  if (lineWrapping) {
+    extensions.push(EditorView.lineWrapping);
+  }
+
+  return EditorState.create({ doc, extensions });
 }
 
 /**

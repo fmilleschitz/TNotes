@@ -9,6 +9,7 @@ import (
 
 	"github.com/fmilleschitz/TNotes/internal/export"
 	"github.com/fmilleschitz/TNotes/internal/snippets"
+	"github.com/fmilleschitz/TNotes/internal/workspace"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
@@ -44,7 +45,7 @@ type PDFBrowserStatus struct {
 	IsWSLWindows bool   `json:"isWslWindows,omitempty"`
 }
 
-func (o HTMLExportOptions) toExport() export.HTMLOptions {
+func (o HTMLExportOptions) toExport(customCSS string) export.HTMLOptions {
 	return export.HTMLOptions{
 		Title:       o.Title,
 		Subtitle:    o.Subtitle,
@@ -52,10 +53,11 @@ func (o HTMLExportOptions) toExport() export.HTMLOptions {
 		IncludeMath: o.IncludeMath,
 		IncludeTOC:  o.IncludeTOC,
 		Theme:       o.Theme,
+		CustomCSS:   customCSS,
 	}
 }
 
-func (o PDFExportOptions) toExport() export.PDFOptions {
+func (o PDFExportOptions) toExport(customCSS string) export.PDFOptions {
 	return export.PDFOptions{
 		Title:           o.Title,
 		Subtitle:        o.Subtitle,
@@ -66,7 +68,26 @@ func (o PDFExportOptions) toExport() export.PDFOptions {
 		IncludeMath:     o.IncludeMath,
 		PageSize:        o.PageSize,
 		BrowserOverride: o.BrowserOverride,
+		CustomCSS:       customCSS,
 	}
+}
+
+func (a *App) loadTeamExportCSS() string {
+	a.mu.RLock()
+	root := a.workspaceRoot
+	a.mu.RUnlock()
+	if root == "" {
+		return ""
+	}
+	cfg, err := workspace.LoadTeamConfig(root)
+	if err != nil || !cfg.Initialized || cfg.Export.CustomCSS == "" {
+		return ""
+	}
+	css, err := workspace.LoadTemplateCSS(root, cfg.Export.CustomCSS)
+	if err != nil {
+		return ""
+	}
+	return css
 }
 
 func (a *App) activeContext() context.Context {
@@ -183,7 +204,7 @@ func (a *App) ExportHTMLDialog(defaultName string, markdown string, opts HTMLExp
 		return "", nil
 	}
 	target = ensureExt(target, ".html")
-	if err := a.exporter.ExportHTML(a.activeContext(), markdown, target, opts.toExport()); err != nil {
+	if err := a.exporter.ExportHTML(a.activeContext(), markdown, target, opts.toExport(a.loadTeamExportCSS())); err != nil {
 		return "", err
 	}
 	return target, nil
@@ -215,7 +236,7 @@ func (a *App) ExportPDFDialog(defaultName string, markdown string, opts PDFExpor
 		return "", nil
 	}
 	target = ensureExt(target, ".pdf")
-	if err := a.exporter.ExportPDF(a.activeContext(), markdown, target, opts.toExport()); err != nil {
+	if err := a.exporter.ExportPDF(a.activeContext(), markdown, target, opts.toExport(a.loadTeamExportCSS())); err != nil {
 		return "", err
 	}
 	return target, nil
@@ -223,12 +244,12 @@ func (a *App) ExportPDFDialog(defaultName string, markdown string, opts PDFExpor
 
 // ExportHTMLToPath writes a standalone HTML file directly to outputPath.
 func (a *App) ExportHTMLToPath(outputPath string, markdown string, opts HTMLExportOptions) error {
-	return a.exporter.ExportHTML(a.activeContext(), markdown, outputPath, opts.toExport())
+	return a.exporter.ExportHTML(a.activeContext(), markdown, outputPath, opts.toExport(a.loadTeamExportCSS()))
 }
 
 // ExportPDFToPath renders a PDF directly to outputPath via headless Edge/Chromium.
 func (a *App) ExportPDFToPath(outputPath string, markdown string, opts PDFExportOptions) error {
-	return a.exporter.ExportPDF(a.activeContext(), markdown, outputPath, opts.toExport())
+	return a.exporter.ExportPDF(a.activeContext(), markdown, outputPath, opts.toExport(a.loadTeamExportCSS()))
 }
 
 func sanitizeDefaultName(name string, fallback string) string {

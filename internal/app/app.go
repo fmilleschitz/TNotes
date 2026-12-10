@@ -10,8 +10,10 @@ import (
 	"sync"
 
 	"github.com/fmilleschitz/TNotes/internal/export"
+	"github.com/fmilleschitz/TNotes/internal/git"
 	"github.com/fmilleschitz/TNotes/internal/renderer"
 	"github.com/fmilleschitz/TNotes/internal/snippets"
+	"github.com/fmilleschitz/TNotes/internal/workspace"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
@@ -22,11 +24,14 @@ const (
 
 // App exposes TNotes backend capabilities to the Svelte frontend via Wails bindings.
 type App struct {
-	ctx        context.Context
-	registry   *renderer.Registry
-	exporter   *export.Service
-	snippetMgr *snippets.SnippetManager
-	noteStore  *snippets.NoteStore
+	ctx          context.Context
+	registry     *renderer.Registry
+	exporter     *export.Service
+	snippetMgr   *snippets.SnippetManager
+	noteStore    *snippets.NoteStore
+	gitRunner    *git.Runner
+	reviewClient *git.ReviewClient
+	tokenStore   *git.TokenStore
 
 	mu            sync.RWMutex
 	workspaceRoot string
@@ -34,7 +39,7 @@ type App struct {
 }
 
 // NewApp constructs a new App with the DocumentEngine registry, export pipeline,
-// YAML/MD snippet manager, and pure-Go SQLite FTS5 code-notes store.
+// YAML/MD snippet manager, pure-Go SQLite FTS5 code-notes store, and Git/Review clients.
 func NewApp() *App {
 	mdEngine := renderer.NewMarkdownEngine()
 	expSvc := export.NewService(mdEngine)
@@ -51,12 +56,16 @@ func NewApp() *App {
 	dataDir := defaultAppDataDir()
 	snipMgr, _ := snippets.NewSnippetManager(filepath.Join(dataDir, "snippets"))
 	noteStore, _ := snippets.NewNoteStore(filepath.Join(dataDir, "notes.db"))
+	tokenStore := git.NewTokenStore(filepath.Join(dataDir, "review-tokens.json"))
 
 	return &App{
-		registry:   reg,
-		exporter:   expSvc,
-		snippetMgr: snipMgr,
-		noteStore:  noteStore,
+		registry:     reg,
+		exporter:     expSvc,
+		snippetMgr:   snipMgr,
+		noteStore:    noteStore,
+		gitRunner:    git.NewRunner(),
+		reviewClient: git.NewReviewClient(),
+		tokenStore:   tokenStore,
 	}
 }
 
@@ -242,6 +251,7 @@ func (a *App) ReadFile(relPath string) (FileContent, error) {
 }
 
 // SaveFile writes content to an existing or new file inside the active workspace.
+// When `.doceditor/config.yaml` is initialized, team formatting rules are applied cleanly.
 func (a *App) SaveFile(relPath string, content string) error {
 	a.mu.RLock()
 	root := a.workspaceRoot
@@ -250,6 +260,9 @@ func (a *App) SaveFile(relPath string, content string) error {
 	target, err := resolveWorkspacePath(root, relPath)
 	if err != nil {
 		return err
+	}
+	if cfg, err := workspace.LoadTeamConfig(root); err == nil && cfg.Initialized {
+		content = workspace.ApplyFormattingRules(content, cfg.Formatting)
 	}
 	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 		return fmt.Errorf("ensure parent dir for %q: %w", relPath, err)

@@ -2,16 +2,25 @@ import * as api from '../lib/api';
 import type {
   BrowserStatus,
   CodeNote,
+  CreatePRRequest,
   CursorMetrics,
   FileChangeEvent,
   FileNode,
+  GitBranchInfo,
+  GitCommitInfo,
+  GitFileDiff,
+  GitRepoSummary,
   HTMLOptions,
   OpenTab,
   PDFOptions,
   PaletteMode,
+  PullRequest,
+  ReviewComment,
+  ReviewRemoteInfo,
   SidebarView,
   Snippet,
   TagCount,
+  TeamConfig,
 } from '../lib/types';
 
 export class WorkspaceStore {
@@ -30,11 +39,36 @@ export class WorkspaceStore {
   codeNoteTags = $state<TagCount[]>([]);
   pdfBrowser = $state<BrowserStatus | null>(null);
 
+  // Milestone 3: Git Core, Side-by-Side Diff, Team Workspaces (.doceditor/), PR/MR Reviews
+  gitSummary = $state<GitRepoSummary>({
+    gitAvailable: true,
+    isRepo: false,
+    root: '',
+    branch: '',
+    ahead: 0,
+    behind: 0,
+    detached: false,
+    files: [],
+    clean: true,
+  });
+  gitBranches = $state<GitBranchInfo[]>([]);
+  gitCommits = $state<GitCommitInfo[]>([]);
+  activeDiff = $state<GitFileDiff | null>(null);
+  gitBusy = $state(false);
+
+  teamConfig = $state<TeamConfig | null>(null);
+
+  reviewRemote = $state<ReviewRemoteInfo | null>(null);
+  pullRequests = $state<PullRequest[]>([]);
+  activePR = $state<PullRequest | null>(null);
+  reviewComments = $state<ReviewComment[]>([]);
+  reviewsLoading = $state(false);
+
   showSidebar = $state(true);
   sidebarView = $state<SidebarView>('files');
   showPreview = $state(true);
   scrollSyncEnabled = $state(true);
-  sidebarWidth = $state(270);
+  sidebarWidth = $state(280);
   editorSplitRatio = $state(0.5);
 
   paletteOpen = $state(false);
@@ -74,6 +108,14 @@ export class WorkspaceStore {
     return this.tabRevisions[this.activeTabPath] ?? 0;
   });
 
+  gitChangeCount = $derived(this.gitSummary.isRepo ? this.gitSummary.files.length : 0);
+
+  activeFileReviewComments = $derived.by(() => {
+    const path = this.activeTabPath;
+    if (!path || this.reviewComments.length === 0) return [];
+    return this.reviewComments.filter((c) => c.path === path);
+  });
+
   async init(): Promise<void> {
     try {
       const ws = await api.getWorkspace();
@@ -87,18 +129,26 @@ export class WorkspaceStore {
       this.searchCodeNotes('', '', 'all'),
       this.refreshCodeNoteTags(),
       this.detectPDFBrowser(),
+      this.refreshTeamConfig(),
+      this.refreshGit(),
     ]);
 
     this.unsubs.push(
       api.onWorkspaceTreeChanged(() => {
         void this.refreshTree();
         void this.refreshSnippets();
+        void this.refreshGit();
+        void this.refreshTeamConfig();
       }),
       api.onWorkspaceFileChanged((evt) => {
         void this.handleExternalFileEvent(evt);
         if (evt.path.startsWith('.doceditor/snippets/')) {
           void this.refreshSnippets();
         }
+        if (evt.path.startsWith('.doceditor/')) {
+          void this.refreshTeamConfig();
+        }
+        void this.refreshGitSummaryOnly();
       })
     );
   }
@@ -129,6 +179,10 @@ export class WorkspaceStore {
     } else {
       this.sidebarView = view;
       this.showSidebar = true;
+      if (view === 'git') {
+        void this.refreshGit();
+        void this.refreshTeamConfig();
+      }
     }
   }
 
@@ -138,9 +192,17 @@ export class WorkspaceStore {
       if (ws.root && ws.root !== this.workspaceRoot) {
         this.tabs = [];
         this.activeTabPath = null;
+        this.activeDiff = null;
+        this.activePR = null;
+        this.pullRequests = [];
+        this.reviewComments = [];
         this.expandedDirs = new Set();
         this.applyWorkspace(ws.root, ws.name, ws.files);
-        await this.refreshSnippets();
+        await Promise.all([
+          this.refreshSnippets(),
+          this.refreshTeamConfig(),
+          this.refreshGit(),
+        ]);
         this.notify(`Opened workspace: ${ws.name}`);
       }
     } catch (err) {
@@ -167,6 +229,7 @@ export class WorkspaceStore {
   }
 
   async openFile(path: string): Promise<void> {
+    this.activeDiff = null;
     const existing = this.tabs.find((t) => t.path === path);
     if (existing) {
       this.activeTabPath = path;
@@ -214,11 +277,20 @@ export class WorkspaceStore {
     try {
       this.recentlySaved.set(tab.path, Date.now());
       await api.saveFile(tab.path, tab.content);
+      // If `.doceditor/` formatting rules modified whitespace/newline on save, keep buffer in sync.
+      if (this.teamConfig?.initialized) {
+        const refreshed = await api.readFile(tab.path);
+        if (refreshed.content !== tab.content) {
+          tab.content = refreshed.content;
+          this.tabRevisions = { ...this.tabRevisions, [tab.path]: (this.tabRevisions[tab.path] ?? 0) + 1 };
+        }
+      }
       tab.savedContent = tab.content;
       tab.dirty = false;
       tab.externallyModified = false;
       tab.modifiedAt = Date.now();
       this.notify(`Saved ${tab.name}`, 1800);
+      void this.refreshGitSummaryOnly();
     } catch (err) {
       this.notify(`Save failed: ${err instanceof Error ? err.message : String(err)}`);
     }
@@ -286,6 +358,7 @@ export class WorkspaceStore {
         this.expandedDirs = nextExpanded;
       }
       await this.openFile(created.path);
+      void this.refreshGitSummaryOnly();
       this.notify(`Created ${created.path}`, 2000);
     } catch (err) {
       this.notify(`Create file failed: ${err instanceof Error ? err.message : String(err)}`);
@@ -319,6 +392,7 @@ export class WorkspaceStore {
         this.closeTab(path);
       }
       await this.refreshTree();
+      void this.refreshGitSummaryOnly();
       this.notify(`Deleted ${path}`, 2000);
     } catch (err) {
       this.notify(`Delete failed: ${err instanceof Error ? err.message : String(err)}`);
@@ -331,7 +405,7 @@ export class WorkspaceStore {
     try {
       this.snippets = await api.listSnippets();
     } catch {
-      // Non-fatal on startup.
+      // Non-fatal
     }
   }
 
@@ -339,6 +413,7 @@ export class WorkspaceStore {
     const saved = await api.saveSnippet(snippet);
     await this.refreshSnippets();
     await this.refreshTree();
+    await this.refreshTeamConfig();
     this.notify(`Saved snippet ${saved.trigger} (${saved.format?.toUpperCase() || 'YAML'})`);
   }
 
@@ -347,6 +422,7 @@ export class WorkspaceStore {
       await api.deleteSnippet(id);
       await this.refreshSnippets();
       await this.refreshTree();
+      await this.refreshTeamConfig();
       this.notify('Deleted snippet');
     } catch (err) {
       this.notify(`Delete snippet failed: ${err instanceof Error ? err.message : String(err)}`);
@@ -432,6 +508,286 @@ export class WorkspaceStore {
     const savedPath = await api.exportPDFDialog(tab.name, tab.content, opts);
     if (savedPath) {
       this.notify(`Exported PDF → ${savedPath}`, 4000);
+    }
+  }
+
+  // --- Milestone 3: Git Core, Diff, Team Workspaces & PR/MR Reviews ---
+
+  async refreshGitSummaryOnly(): Promise<void> {
+    try {
+      this.gitSummary = await api.gitSummary();
+    } catch {
+      // Non-fatal
+    }
+  }
+
+  async refreshGit(): Promise<void> {
+    try {
+      const sum = await api.gitSummary();
+      this.gitSummary = sum;
+      if (sum.isRepo) {
+        const [branches, commits, remote] = await Promise.all([
+          api.gitBranches().catch(() => []),
+          api.gitRecentCommits(12).catch(() => []),
+          api.getReviewRemote(),
+        ]);
+        this.gitBranches = branches;
+        this.gitCommits = commits;
+        this.reviewRemote = remote;
+      } else {
+        this.gitBranches = [];
+        this.gitCommits = [];
+        this.reviewRemote = null;
+      }
+    } catch {
+      // Non-fatal
+    }
+  }
+
+  async openDiff(path: string, staged: boolean): Promise<void> {
+    try {
+      this.activeDiff = await api.gitFileDiff(path, staged);
+    } catch (err) {
+      this.notify(`Diff failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  closeDiff(): void {
+    this.activeDiff = null;
+  }
+
+  async stageFile(path: string): Promise<void> {
+    try {
+      await api.gitStageFile(path);
+      await this.refreshGitSummaryOnly();
+      if (this.activeDiff && this.activeDiff.path === path) {
+        await this.openDiff(path, true);
+      }
+    } catch (err) {
+      this.notify(`Stage failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  async stageAll(): Promise<void> {
+    try {
+      await api.gitStageAll();
+      await this.refreshGitSummaryOnly();
+      this.notify('Staged all changes', 1800);
+    } catch (err) {
+      this.notify(`Stage all failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  async unstageFile(path: string): Promise<void> {
+    try {
+      await api.gitUnstageFile(path);
+      await this.refreshGitSummaryOnly();
+      if (this.activeDiff && this.activeDiff.path === path) {
+        await this.openDiff(path, false);
+      }
+    } catch (err) {
+      this.notify(`Unstage failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  async unstageAll(): Promise<void> {
+    try {
+      await api.gitUnstageAll();
+      await this.refreshGitSummaryOnly();
+      this.notify('Unstaged all changes', 1800);
+    } catch (err) {
+      this.notify(`Unstage all failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  async discardFile(path: string): Promise<void> {
+    try {
+      await api.gitDiscardFile(path);
+      await this.refreshGitSummaryOnly();
+      if (this.tabs.some((t) => t.path === path)) {
+        await this.reloadTabFromDisk(path);
+      }
+      if (this.activeDiff && this.activeDiff.path === path) {
+        this.activeDiff = null;
+      }
+      this.notify(`Reverted ${path}`, 2000);
+    } catch (err) {
+      this.notify(`Discard failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  async commitStaged(message: string): Promise<boolean> {
+    this.gitBusy = true;
+    try {
+      const c = await api.gitCommit(message);
+      await this.refreshGit();
+      this.notify(`Committed ${c.shortHash}: ${c.subject}`, 3000);
+      return true;
+    } catch (err) {
+      this.notify(`Commit failed: ${err instanceof Error ? err.message : String(err)}`, 4000);
+      return false;
+    } finally {
+      this.gitBusy = false;
+    }
+  }
+
+  async createBranch(name: string, checkout = true): Promise<boolean> {
+    this.gitBusy = true;
+    try {
+      await api.gitCreateBranch(name, checkout);
+      await this.refreshGit();
+      this.notify(`Created branch ${name}`, 2400);
+      return true;
+    } catch (err) {
+      this.notify(`Branch create failed: ${err instanceof Error ? err.message : String(err)}`, 4000);
+      return false;
+    } finally {
+      this.gitBusy = false;
+    }
+  }
+
+  async checkoutBranch(name: string): Promise<void> {
+    this.gitBusy = true;
+    try {
+      await api.gitCheckoutBranch(name);
+      await Promise.all([this.refreshGit(), this.refreshTree(), this.refreshTeamConfig(), this.refreshSnippets()]);
+      for (const tab of this.tabs) {
+        if (!tab.dirty) {
+          await this.reloadTabFromDisk(tab.path);
+        }
+      }
+      this.notify(`Switched to branch ${name}`, 2400);
+    } catch (err) {
+      this.notify(`Checkout failed: ${err instanceof Error ? err.message : String(err)}`, 4000);
+    } finally {
+      this.gitBusy = false;
+    }
+  }
+
+  async gitPull(): Promise<void> {
+    this.gitBusy = true;
+    try {
+      const out = await api.gitPull();
+      await Promise.all([this.refreshGit(), this.refreshTree(), this.refreshTeamConfig(), this.refreshSnippets()]);
+      this.notify(out.split('\n')[0] || 'Pull completed', 3200);
+    } catch (err) {
+      this.notify(`Pull failed: ${err instanceof Error ? err.message : String(err)}`, 4500);
+    } finally {
+      this.gitBusy = false;
+    }
+  }
+
+  async gitPush(): Promise<void> {
+    this.gitBusy = true;
+    try {
+      const needsUpstream = !this.gitSummary.upstream;
+      const out = await api.gitPush(needsUpstream);
+      await this.refreshGit();
+      this.notify(out.split('\n')[0] || 'Push completed', 3200);
+    } catch (err) {
+      this.notify(`Push failed: ${err instanceof Error ? err.message : String(err)}`, 4500);
+    } finally {
+      this.gitBusy = false;
+    }
+  }
+
+  // --- Team Workspace (.doceditor/) ---
+
+  async refreshTeamConfig(): Promise<void> {
+    try {
+      this.teamConfig = await api.getTeamConfig();
+    } catch {
+      // Non-fatal
+    }
+  }
+
+  async initTeamWorkspace(teamName: string): Promise<void> {
+    try {
+      this.teamConfig = await api.initTeamWorkspace(teamName);
+      await Promise.all([this.refreshTree(), this.refreshSnippets(), this.refreshGitSummaryOnly()]);
+      this.notify('Initialized .doceditor/ team workspace', 2600);
+    } catch (err) {
+      this.notify(`Init team workspace failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  async saveTeamConfig(cfg: TeamConfig): Promise<void> {
+    try {
+      this.teamConfig = await api.saveTeamConfig(cfg);
+      await this.refreshGit();
+      this.notify('Saved .doceditor/config.yaml', 2200);
+    } catch (err) {
+      this.notify(`Save team config failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  // --- GitHub & GitLab PR/MR Reviews ---
+
+  async saveReviewToken(host: string, token: string): Promise<void> {
+    await api.saveReviewToken(host, token);
+    this.reviewRemote = await api.getReviewRemote();
+    this.notify(token.trim() ? `Saved API token for ${host}` : `Cleared API token for ${host}`);
+  }
+
+  async loadPullRequests(state = 'open'): Promise<void> {
+    this.reviewsLoading = true;
+    try {
+      this.reviewRemote = await api.getReviewRemote();
+      if (!this.reviewRemote) {
+        this.pullRequests = [];
+        return;
+      }
+      this.pullRequests = await api.listPullRequests(state);
+    } catch (err) {
+      this.notify(`Load PR/MR failed: ${err instanceof Error ? err.message : String(err)}`, 4500);
+    } finally {
+      this.reviewsLoading = false;
+    }
+  }
+
+  async createPullRequest(req: CreatePRRequest): Promise<PullRequest | null> {
+    this.reviewsLoading = true;
+    try {
+      const created = await api.createPullRequest(req);
+      this.pullRequests = [created, ...this.pullRequests];
+      this.activePR = created;
+      this.reviewComments = [];
+      this.notify(`Opened #${created.number}: ${created.title}`, 3500);
+      return created;
+    } catch (err) {
+      this.notify(`Create PR/MR failed: ${err instanceof Error ? err.message : String(err)}`, 4500);
+      return null;
+    } finally {
+      this.reviewsLoading = false;
+    }
+  }
+
+  async selectPullRequest(pr: PullRequest | null): Promise<void> {
+    this.activePR = pr;
+    if (!pr) {
+      this.reviewComments = [];
+      return;
+    }
+    this.reviewsLoading = true;
+    try {
+      this.reviewComments = await api.listReviewComments(pr.number);
+      this.notify(`Loaded ${this.reviewComments.length} inline review comment(s) for #${pr.number}`, 2400);
+    } catch (err) {
+      this.notify(`Load comments failed: ${err instanceof Error ? err.message : String(err)}`, 4000);
+    } finally {
+      this.reviewsLoading = false;
+    }
+  }
+
+  async addReviewComment(prNumber: number, filePath: string, line: number, body: string): Promise<boolean> {
+    try {
+      const created = await api.addReviewComment(prNumber, filePath, line, body);
+      this.reviewComments = [...this.reviewComments, created];
+      this.notify(`Posted review comment on ${filePath}:${line}`, 2400);
+      return true;
+    } catch (err) {
+      this.notify(`Post comment failed: ${err instanceof Error ? err.message : String(err)}`, 4500);
+      return false;
     }
   }
 
