@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { CursorMetrics, GitRepoSummary, OpenTab, PullRequest } from '../lib/types';
+  import type { CursorMetrics, GitRepoSummary, LicenseStatus, OpenTab, PullRequest } from '../lib/types';
   import { languageLabelForFile } from '../editor/cmSetup';
 
   interface Props {
@@ -7,12 +7,15 @@
     gitSummary: GitRepoSummary;
     activePR: PullRequest | null;
     activeFileCommentCount: number;
+    licenseStatus: LicenseStatus;
+    appVersion: string;
     activeTab: OpenTab | null;
     cursor: CursorMetrics;
     scrollSyncEnabled: boolean;
     showPreview: boolean;
     statusMessage: string;
     onOpenGit: () => void;
+    onOpenSettings: (tab: 'license' | 'updates') => void;
     onToggleScrollSync: () => void;
     onTogglePreview: () => void;
     onOpenExport: () => void;
@@ -24,12 +27,15 @@
     gitSummary,
     activePR,
     activeFileCommentCount,
+    licenseStatus,
+    appVersion,
     activeTab,
     cursor,
     scrollSyncEnabled,
     showPreview,
     statusMessage,
     onOpenGit,
+    onOpenSettings,
     onToggleScrollSync,
     onTogglePreview,
     onOpenExport,
@@ -118,6 +124,16 @@
         Export
       </button>
     {/if}
+
+    <button
+      type="button"
+      class="status-btn"
+      class:active={licenseStatus.valid}
+      onclick={() => onOpenSettings('license')}
+      title="Enterprise License & Auto-Updater"
+    >
+      {licenseStatus.valid ? `★ ${licenseStatus.license?.organization || 'Enterprise'}` : `v${appVersion}`}
+    </button>
 
     <button
       type="button"

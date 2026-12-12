@@ -248,3 +248,57 @@ export interface ReviewComment {
   discussionId?: string;
   url?: string;
 }
+
+// --- Milestone 4: Offline Ed25519 Licensing & SHA-256 Auto-Updater ---
+
+export interface LicensePayload {
+  id: string;
+  organization: string;
+  seatEmail?: string;
+  seats: number;
+  features: string[];
+  issuedAt: string;
+  expiresAt: string;
+}
+
+export interface LicenseStatus {
+  valid: boolean;
+  mode: 'community' | 'enterprise' | 'expired' | 'invalid' | string;
+  license?: LicensePayload;
+  filePath?: string;
+  error?: string;
+  daysRemaining: number;
+  features: string[];
+}
+
+export interface AppVersionInfo {
+  version: string;
+  platform: string;
+  defaultManifestUrl: string;
+}
+
+export interface UpdateArtifact {
+  url: string;
+  sha256: string;
+  size?: number;
+  kind?: string;
+}
+
+export interface UpdateCheckResult {
+  currentVersion: string;
+  latestVersion: string;
+  updateAvailable: boolean;
+  platform: string;
+  publishedAt?: string;
+  releaseNotes?: string;
+  manifestUrl: string;
+  artifact?: UpdateArtifact;
+}
+
+export interface UpdateDownloadResult {
+  version: string;
+  filePath: string;
+  sha256: string;
+  size: number;
+  verified: boolean;
+}

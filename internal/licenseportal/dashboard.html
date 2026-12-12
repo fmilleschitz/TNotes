@@ -1,0 +1,286 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>TNotes Enterprise License Portal</title>
+  <style>
+    :root {
+      --bg: #0f1117; --panel: #151923; --elev: #1c2230; --border: #252d3f;
+      --text: #e2e8f0; --muted: #94a3b8; --accent: #38bdf8; --ok: #34d399; --danger: #f87171;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--text); font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; font-size: 14px; }
+    header { display: flex; align-items: center; justify-content: space-between; padding: 14px 24px; background: var(--panel); border-bottom: 1px solid var(--border); gap: 16px; flex-wrap: wrap; }
+    header h1 { margin: 0; font-size: 16px; display: flex; align-items: center; gap: 8px; }
+    .badge { font-family: var(--mono); font-size: 11px; padding: 2px 8px; border-radius: 999px; background: rgba(56,189,248,0.14); color: var(--accent); }
+    .auth-bar { display: flex; gap: 8px; align-items: center; }
+    input, select, button { font-family: inherit; font-size: 13px; color: var(--text); }
+    input, select { background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 7px 10px; outline: none; }
+    input:focus { border-color: var(--accent); }
+    button { background: var(--elev); border: 1px solid var(--border); border-radius: 6px; padding: 7px 12px; cursor: pointer; font-weight: 600; }
+    button:hover { border-color: var(--accent); }
+    button.primary { background: var(--accent); border-color: var(--accent); color: #082f49; }
+    button.danger:hover { border-color: var(--danger); color: var(--danger); }
+    main { max-width: 1120px; margin: 24px auto; padding: 0 20px; display: grid; grid-template-columns: 360px 1fr; gap: 20px; }
+    @media (max-width: 860px) { main { grid-template-columns: 1fr; } }
+    .card { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 18px; margin-bottom: 16px; }
+    .card h2 { margin: 0 0 12px 0; font-size: 14px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+    .stack { display: flex; flex-direction: column; gap: 10px; }
+    label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
+    .pubkey { font-family: var(--mono); font-size: 11px; word-break: break-all; background: var(--bg); padding: 8px 10px; border-radius: 6px; border: 1px solid var(--border); color: var(--ok); }
+    .org-item { background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 12px; cursor: pointer; display: flex; flex-direction: column; gap: 6px; }
+    .org-item.active { border-color: var(--accent); background: rgba(56,189,248,0.06); }
+    .row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+    .mono { font-family: var(--mono); font-size: 12px; }
+    table { width: 100%; border-collapse: collapse; margin-top: 12px; }
+    th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); font-size: 13px; }
+    th { color: var(--muted); font-size: 11.5px; text-transform: uppercase; }
+    .pill { font-size: 11px; padding: 2px 7px; border-radius: 999px; font-weight: 600; }
+    .pill.active { background: rgba(52,211,153,0.14); color: var(--ok); }
+    .pill.revoked { background: rgba(248,113,113,0.14); color: var(--danger); }
+    .msg { padding: 8px 12px; border-radius: 6px; font-size: 12.5px; margin-bottom: 12px; display: none; }
+    .msg.show { display: block; }
+    .msg.err { background: rgba(248,113,113,0.14); border: 1px solid rgba(248,113,113,0.4); color: var(--danger); }
+    .msg.ok { background: rgba(52,211,153,0.14); border: 1px solid rgba(52,211,153,0.4); color: var(--ok); }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>TNotes License Portal <span class="badge">Ed25519 · PostgreSQL</span></h1>
+    <div class="auth-bar">
+      <input id="adminToken" type="password" placeholder="Admin API Token (if enabled)" />
+      <button onclick="saveToken()">Connect</button>
+    </div>
+  </header>
+
+  <main>
+    <section>
+      <div class="card">
+        <h2>New Organization</h2>
+        <form id="orgForm" class="stack" onsubmit="createOrg(event)">
+          <label>Organization Name <input id="orgName" required placeholder="Acme Engineering GmbH" /></label>
+          <label>Domain <input id="orgDomain" placeholder="acme.example" /></label>
+          <label>Max Seats <input id="orgSeats" type="number" min="1" value="10" required /></label>
+          <label>Expires At <input id="orgExpiry" type="date" required /></label>
+          <label>Feature Flags (comma-separated)
+            <input id="orgFeatures" value="team-workspaces, review-workflows, pdf-export, enterprise-admin" />
+          </label>
+          <button type="submit" class="primary">Create Organization</button>
+        </form>
+      </div>
+
+      <div class="card">
+        <h2>Embedded Ed25519 Public Key</h2>
+        <div id="pubKeyBox" class="pubkey">Loading...</div>
+      </div>
+    </section>
+
+    <section>
+      <div id="banner" class="msg"></div>
+
+      <div class="card">
+        <div class="row">
+          <h2 style="margin:0">Organizations</h2>
+          <button onclick="loadOrgs()">Refresh</button>
+        </div>
+        <div id="orgList" class="stack" style="margin-top:12px"></div>
+      </div>
+
+      <div id="seatCard" class="card" style="display:none">
+        <div class="row">
+          <h2 id="seatTitle" style="margin:0">Seat Management</h2>
+          <button class="primary" onclick="downloadOrgLicense()">Download Org .tnotes-license</button>
+        </div>
+
+        <form class="row" style="margin-top:12px" onsubmit="assignSeat(event)">
+          <input id="seatEmail" type="email" required placeholder="engineer@acme.example" style="flex:1" />
+          <input id="seatName" placeholder="Full Name" style="flex:1" />
+          <button type="submit" class="primary">Assign Seat</button>
+        </form>
+
+        <table>
+          <thead><tr><th>Email</th><th>Name</th><th>Status</th><th>Actions</th></tr></thead>
+          <tbody id="seatRows"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    let selectedOrg = null;
+    const tokenInput = document.getElementById('adminToken');
+    tokenInput.value = sessionStorage.getItem('tnotes_admin_token') || '';
+    const nextYear = new Date(Date.now() + 365 * 86400 * 1000).toISOString().slice(0, 10);
+    document.getElementById('orgExpiry').value = nextYear;
+
+    function headers() {
+      const h = { 'Content-Type': 'application/json' };
+      const t = sessionStorage.getItem('tnotes_admin_token') || '';
+      if (t) h['Authorization'] = 'Bearer ' + t;
+      return h;
+    }
+
+    function showMsg(text, isErr) {
+      const el = document.getElementById('banner');
+      el.textContent = text;
+      el.className = 'msg show ' + (isErr ? 'err' : 'ok');
+    }
+
+    function saveToken() {
+      sessionStorage.setItem('tnotes_admin_token', tokenInput.value.trim());
+      loadPublicKey();
+      loadOrgs();
+    }
+
+    async function api(path, opts = {}) {
+      const res = await fetch(path, { ...opts, headers: { ...headers(), ...(opts.headers || {}) } });
+      if (!res.ok) throw new Error(await res.text() || ('HTTP ' + res.status));
+      return res.json();
+    }
+
+    async function loadPublicKey() {
+      try {
+        const data = await api('/api/public-key');
+        document.getElementById('pubKeyBox').textContent = data.publicKey || 'N/A';
+      } catch (e) {
+        document.getElementById('pubKeyBox').textContent = 'Auth required or error: ' + e.message;
+      }
+    }
+
+    async function loadOrgs() {
+      try {
+        const orgs = await api('/api/orgs');
+        const list = document.getElementById('orgList');
+        list.innerHTML = '';
+        if (!orgs.length) {
+          list.innerHTML = '<div style="color:#94a3b8">No organizations created yet.</div>';
+          return;
+        }
+        for (const o of orgs) {
+          const div = document.createElement('div');
+          div.className = 'org-item' + (selectedOrg && selectedOrg.id === o.id ? ' active' : '');
+          div.onclick = () => selectOrg(o);
+          div.innerHTML =
+            '<div class="row"><strong>' + escapeHtml(o.name) + '</strong><span class="badge">' + o.usedSeats + ' / ' + o.maxSeats + ' seats</span></div>' +
+            '<div class="row mono" style="color:#94a3b8"><span>' + escapeHtml(o.domain || o.id) + '</span><span>Expires: ' + (o.expiresAt || '').slice(0, 10) + '</span></div>';
+          list.appendChild(div);
+        }
+      } catch (e) {
+        showMsg(e.message, true);
+      }
+    }
+
+    async function createOrg(e) {
+      e.preventDefault();
+      try {
+        const body = {
+          name: document.getElementById('orgName').value.trim(),
+          domain: document.getElementById('orgDomain').value.trim(),
+          maxSeats: Number(document.getElementById('orgSeats').value),
+          expiresAt: new Date(document.getElementById('orgExpiry').value + 'T23:59:59Z').toISOString(),
+          features: document.getElementById('orgFeatures').value.split(',').map(s => s.trim()).filter(Boolean)
+        };
+        const created = await api('/api/orgs', { method: 'POST', body: JSON.stringify(body) });
+        showMsg('Created organization: ' + created.name, false);
+        document.getElementById('orgForm').reset();
+        document.getElementById('orgExpiry').value = nextYear;
+        await loadOrgs();
+        selectOrg(created);
+      } catch (err) {
+        showMsg(err.message, true);
+      }
+    }
+
+    async function selectOrg(org) {
+      selectedOrg = org;
+      document.getElementById('seatCard').style.display = 'block';
+      document.getElementById('seatTitle').textContent = 'Seats — ' + org.name;
+      await loadOrgs();
+      await loadSeats();
+    }
+
+    async function loadSeats() {
+      if (!selectedOrg) return;
+      try {
+        const seats = await api('/api/orgs/' + encodeURIComponent(selectedOrg.id) + '/seats');
+        const tbody = document.getElementById('seatRows');
+        tbody.innerHTML = '';
+        for (const s of seats) {
+          const tr = document.createElement('tr');
+          const statusPill = s.active ? '<span class="pill active">Active</span>' : '<span class="pill revoked">Revoked</span>';
+          const actions = s.active
+            ? '<button onclick="downloadSeatLicense(\'' + s.id + '\')">License</button> <button class="danger" onclick="revokeSeat(\'' + s.id + '\')">Revoke</button>'
+            : '—';
+          tr.innerHTML = '<td class="mono">' + escapeHtml(s.email) + '</td><td>' + escapeHtml(s.userName || '') + '</td><td>' + statusPill + '</td><td>' + actions + '</td>';
+          tbody.appendChild(tr);
+        }
+      } catch (e) {
+        showMsg(e.message, true);
+      }
+    }
+
+    async function assignSeat(e) {
+      e.preventDefault();
+      if (!selectedOrg) return;
+      try {
+        await api('/api/orgs/' + encodeURIComponent(selectedOrg.id) + '/seats', {
+          method: 'POST',
+          body: JSON.stringify({
+            email: document.getElementById('seatEmail').value.trim(),
+            userName: document.getElementById('seatName').value.trim()
+          })
+        });
+        document.getElementById('seatEmail').value = '';
+        document.getElementById('seatName').value = '';
+        showMsg('Seat assigned.', false);
+        await loadOrgs();
+        await loadSeats();
+      } catch (err) {
+        showMsg(err.message, true);
+      }
+    }
+
+    async function revokeSeat(seatId) {
+      if (!selectedOrg) return;
+      try {
+        await api('/api/orgs/' + encodeURIComponent(selectedOrg.id) + '/seats/' + encodeURIComponent(seatId), { method: 'DELETE' });
+        showMsg('Seat revoked.', false);
+        await loadOrgs();
+        await loadSeats();
+      } catch (err) {
+        showMsg(err.message, true);
+      }
+    }
+
+    async function triggerDownload(url, filename) {
+      const res = await fetch(url, { headers: headers() });
+      if (!res.ok) { showMsg(await res.text(), true); return; }
+      const blob = await res.blob();
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = filename;
+      a.click();
+      URL.revokeObjectURL(a.href);
+    }
+
+    function downloadOrgLicense() {
+      if (!selectedOrg) return;
+      triggerDownload('/api/orgs/' + encodeURIComponent(selectedOrg.id) + '/license', selectedOrg.id + '.tnotes-license');
+    }
+
+    function downloadSeatLicense(seatId) {
+      if (!selectedOrg) return;
+      triggerDownload('/api/orgs/' + encodeURIComponent(selectedOrg.id) + '/seats/' + encodeURIComponent(seatId) + '/license', seatId + '.tnotes-license');
+    }
+
+    function escapeHtml(s) {
+      return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+
+    loadPublicKey();
+    loadOrgs();
+  </script>
+</body>
+</html>

@@ -37,6 +37,12 @@ Designed for solo maintainability, zero-CGO Windows builds, keyboard-first workf
 - **Shared Team Workspaces (`.doceditor/` — No Sync Server):** Commit `.doceditor/config.yaml`, `.doceditor/snippets/`, and `.doceditor/templates/` (e.g. `team-print.css`) straight into Git. Team formatting rules (`tabSize`, `lineWrapping`, `trimTrailingWhitespace`, `insertFinalNewline`) apply live in the editor and on save, and team export defaults/CSS templates flow automatically into HTML & PDF exports.
 - **GitHub & GitLab Review Workflows:** Auto-detects HTTPS/SSH remotes (including self-hosted GitLab/GitHub Enterprise), stores Personal Access Tokens privately outside the repo (`0600`), lists and opens Pull/Merge Requests, posts new line comments, and renders **inline review comment threads directly alongside the commented lines in CodeMirror 6** (with gutter badges and jump-to-line navigation).
 
+### Enterprise Licensing, Packaging & Auto-Updater (Milestone 4)
+- **Offline Ed25519 License Verification (`internal/license`):** Verifies cryptographically signed `.tnotes-license` files (organization, seat email, seat count, feature flags, expiry) 100% offline using an embedded Ed25519 public key (injectable at build time via `-ldflags` or `TNOTES_LICENSE_PUBLIC_KEY`). Zero phone-home checks.
+- **Enterprise License Admin Portal (`cmd/license-server` + PostgreSQL):** Standalone pure-Go web dashboard & REST API backed by PostgreSQL (`pgx/v5/stdlib`, zero CGO) for managing organizations, enforcing transactional seat quotas (`SELECT ... FOR UPDATE`), revoking seats, and exporting signed `.tnotes-license` files. Includes `license-server keygen` and `--memory` local demo mode.
+- **Windows NSIS Installer:** Builds a ~11 MB Windows NSIS setup executable (`TNotes-amd64-installer.exe`) directly via `wails build -clean -platform windows/amd64 -nsis` (`nsisType: "multiple"`).
+- **SHA-256 Verified Auto-Updater (`internal/updater` & `cmd/release-manifest`):** Checks a JSON release manifest using SemVer comparison, streams the platform binary/installer, and strictly verifies its SHA-256 digest (constant-time comparison, deleting any unverified file on mismatch). Accessible from the Settings modal (`⚙`), Status Bar, and Command Palette.
+
 ---
 
 ## Tech Stack
@@ -52,7 +58,8 @@ Designed for solo maintainability, zero-CGO Windows builds, keyboard-first workf
 | **Export** | Standalone HTML + Headless Edge/Chromium (`--print-to-pdf`) |
 | **Git & Reviews** | Local `git` CLI via `os/exec` + GitHub REST v3 & GitLab REST v4 (`net/http`) |
 | **Team Config** | Git-backed `.doceditor/` (`config.yaml`, `snippets/`, `templates/`) |
-| **Licensing** *(M4)* | Go API + PostgreSQL + offline `crypto/ed25519` verification |
+| **Licensing & Portal** | Go HTTP Admin Portal + PostgreSQL (`pgx/v5`, zero CGO) + offline `crypto/ed25519` |
+| **Release & Updates** | Wails NSIS Windows installer (`.exe`) + pure-Go SHA-256 manifest auto-updater |
 
 ---
 
@@ -61,21 +68,26 @@ Designed for solo maintainability, zero-CGO Windows builds, keyboard-first workf
 ```text
 TNotes/
 ├── main.go                    # Wails entry point & window configuration
-├── wails.json                 # Wails config (uses Bun for frontend build/dev)
+├── wails.json                 # Wails config (Bun frontend build/dev + Windows NSIS metadata)
+├── cmd/
+│   ├── license-server/        # Enterprise License Admin Dashboard & REST API (PostgreSQL + Ed25519)
+│   └── release-manifest/      # SHA-256 release manifest.json generator for Auto-Updater
 ├── internal/
-│   ├── app/                   # Wails bindings, workspace file ops, fsnotify watcher & M1–M3 APIs
+│   ├── app/                   # Wails bindings, workspace file ops, fsnotify watcher & M1–M4 APIs
 │   ├── renderer/              # DocumentEngine interface + Goldmark/Math/Chroma implementation
 │   ├── snippets/              # YAML/MD snippet manager + pure-Go SQLite FTS5 code notes store
 │   ├── export/                # Standalone HTML bundler (embedded KaTeX) & headless PDF pipeline
 │   ├── git/                   # Local git CLI wrapper + GitHub/GitLab PR/MR review API client
 │   ├── workspace/             # Shared `.doceditor/` team workspace config, templates & formatting rules
-│   └── license/               # Offline Ed25519 license verification (Milestone 4)
+│   ├── license/               # Offline Ed25519 license signing, verification & local store
+│   ├── licenseportal/         # PostgreSQL & in-memory seat store + Admin Dashboard HTTP server
+│   └── updater/               # SemVer manifest checker & SHA-256 verified artifact downloader
 └── frontend/                  # Bun + TypeScript + Svelte 5 + CodeMirror 6
     ├── package.json
     └── src/
         ├── editor/            # CodeMirror 6 setup, Lezer languages, Tab-stop snippets, inline review threads & EditorPane
         ├── preview/           # Live preview pane, KaTeX & data-line scroll sync
-        ├── components/        # Sidebar, NotesPanel, SnippetsPanel, ExportModal, TabBar, CommandPalette, StatusBar
+        ├── components/        # Sidebar, NotesPanel, SnippetsPanel, ExportModal, SettingsModal, TabBar, CommandPalette, StatusBar
         ├── git/               # GitPanel (Changes, PR/MR Reviews, Team Config) & @codemirror/merge DiffViewer
         ├── stores/            # Svelte 5 reactive workspace store
         └── lib/               # Wails IPC adapter & shared types
@@ -91,7 +103,8 @@ TNotes/
 - **Wails CLI v2:** `go install github.com/wailsapp/wails/v2/cmd/wails@latest`
 - **Bun** 1.2+
 - **Linux / WSLg only (for native Linux builds or `wails dev`):** `libgtk-3-dev` and `libwebkit2gtk-4.0-dev`
-- **Windows installer (Milestone 4):** `nsis` (`makensis`)
+- **Windows NSIS installer:** `nsis` (`makensis`)
+- **Enterprise License Portal:** PostgreSQL 14+ (or `--memory` flag for local testing)
 
 ### Development
 
@@ -100,17 +113,40 @@ TNotes/
 wails dev
 ```
 
-### Building
+### Building & Release Packaging
 
 ```bash
-# Production Windows binary (pure Go, CGO_ENABLED=0 — works natively or cross-compiled from Linux/WSL2)
-wails build -clean -platform windows/amd64
+# Production Windows binary + NSIS .exe installer (pure Go, CGO_ENABLED=0)
+wails build -clean -platform windows/amd64 -nsis
 
 # Production Linux binary
 wails build -platform linux/amd64
+
+# Generate SHA-256 release manifest.json for the Auto-Updater
+go run ./cmd/release-manifest \
+  -version 0.4.0 \
+  -windows build/bin/TNotes-amd64-installer.exe \
+  -linux build/bin/TNotes \
+  -out build/bin/manifest.json
 ```
 
-Compiled binaries are written to `build/bin/`.
+Compiled binaries and installers are written to `build/bin/`.
+
+### Running the Enterprise License Portal
+
+```bash
+# 1. Generate a production Ed25519 signing key pair
+go run ./cmd/license-server keygen
+
+# 2. Start the Admin Dashboard & REST API backed by PostgreSQL
+export DATABASE_URL="postgres://postgres:postgres@localhost:5432/tnotes_licenses?sslmode=disable"
+export LICENSE_PRIVATE_KEY="<private-key-from-keygen>"
+export ADMIN_TOKEN="<your-admin-bearer-token>"
+go run ./cmd/license-server -listen :8090
+
+# Or start a local in-memory demo without PostgreSQL:
+go run ./cmd/license-server --memory -listen :8090
+```
 
 ### Testing & Verification
 
@@ -160,7 +196,7 @@ See [`Spec.md`](./Spec.md) for the full specification and [`Agent.md`](./Agent.m
 - [x] **Milestone 1 — Writable MVP:** Wails + Bun + Svelte 5 setup, `fsnotify` file tree & tabs, CodeMirror 6 + Lezer, split live preview with Goldmark + KaTeX, bidirectional `data-line` scroll sync, Command Palette
 - [x] **Milestone 2 — Code Notes, Snippets & Export:** YAML/MD snippets with CodeMirror Tab-stops, SQLite FTS5 code notes panel, standalone HTML & headless PDF export
 - [x] **Milestone 3 — Git Workflows & Team Workspaces:** Git status/stage/commit/branch/push/pull, `@codemirror/merge` side-by-side diff, `.doceditor/` shared workspace config, GitHub & GitLab PR/MR review integration
-- [ ] **Milestone 4 — Enterprise Licensing & Release:** Go + PostgreSQL license portal, offline Ed25519 license verification, NSIS Windows installer, SHA-256 auto-updater
+- [x] **Milestone 4 — Enterprise Licensing & Release:** Go + PostgreSQL license portal, offline Ed25519 license verification, NSIS Windows installer, SHA-256 auto-updater
 
 ---
 

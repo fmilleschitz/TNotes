@@ -6,6 +6,10 @@ export function AddReviewComment(arg1, arg2, arg3, arg4) {
   return window['go']['app']['App']['AddReviewComment'](arg1, arg2, arg3, arg4);
 }
 
+export function CheckForUpdates(arg1) {
+  return window['go']['app']['App']['CheckForUpdates'](arg1);
+}
+
 export function CreateDirectory(arg1) {
   return window['go']['app']['App']['CreateDirectory'](arg1);
 }
@@ -34,6 +38,10 @@ export function DetectPDFBrowser(arg1) {
   return window['go']['app']['App']['DetectPDFBrowser'](arg1);
 }
 
+export function DownloadVerifiedUpdate(arg1) {
+  return window['go']['app']['App']['DownloadVerifiedUpdate'](arg1);
+}
+
 export function ExportHTMLDialog(arg1, arg2, arg3) {
   return window['go']['app']['App']['ExportHTMLDialog'](arg1, arg2, arg3);
 }
@@ -50,8 +58,16 @@ export function ExportPDFToPath(arg1, arg2, arg3) {
   return window['go']['app']['App']['ExportPDFToPath'](arg1, arg2, arg3);
 }
 
+export function GetAppVersion() {
+  return window['go']['app']['App']['GetAppVersion']();
+}
+
 export function GetFileTree() {
   return window['go']['app']['App']['GetFileTree']();
+}
+
+export function GetLicenseStatus() {
+  return window['go']['app']['App']['GetLicenseStatus']();
 }
 
 export function GetReviewRemote() {
@@ -122,8 +138,16 @@ export function GitUnstageFile(arg1) {
   return window['go']['app']['App']['GitUnstageFile'](arg1);
 }
 
+export function ImportLicenseDialog() {
+  return window['go']['app']['App']['ImportLicenseDialog']();
+}
+
 export function InitTeamWorkspace(arg1) {
   return window['go']['app']['App']['InitTeamWorkspace'](arg1);
+}
+
+export function InstallLicenseText(arg1) {
+  return window['go']['app']['App']['InstallLicenseText'](arg1);
 }
 
 export function ListCodeNoteTags() {
@@ -152,6 +176,10 @@ export function OpenWorkspaceDialog() {
 
 export function ReadFile(arg1) {
   return window['go']['app']['App']['ReadFile'](arg1);
+}
+
+export function RemoveLicense() {
+  return window['go']['app']['App']['RemoveLicense']();
 }
 
 export function RenamePath(arg1, arg2) {

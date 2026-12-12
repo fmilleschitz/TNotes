@@ -7,6 +7,7 @@ import {
 } from '../../wailsjs/go/models';
 import { EventsOn } from '../../wailsjs/runtime/runtime';
 import type {
+  AppVersionInfo,
   BrowserStatus,
   CodeNote,
   CreatePRRequest,
@@ -18,6 +19,7 @@ import type {
   GitFileDiff,
   GitRepoSummary,
   HTMLOptions,
+  LicenseStatus,
   PDFOptions,
   PullRequest,
   ReviewComment,
@@ -25,6 +27,8 @@ import type {
   Snippet,
   TagCount,
   TeamConfig,
+  UpdateCheckResult,
+  UpdateDownloadResult,
   WorkspaceInfo,
 } from './types';
 
@@ -342,6 +346,49 @@ export async function addReviewComment(
 ): Promise<ReviewComment> {
   const comment = await WailsApp.AddReviewComment(prNumber, filePath, line, body);
   return comment as ReviewComment;
+}
+
+// --- Milestone 4: Offline Ed25519 Licensing & SHA-256 Auto-Updater ---
+
+export async function getLicenseStatus(): Promise<LicenseStatus> {
+  if (!isWailsRuntime()) {
+    return { valid: false, mode: 'community', daysRemaining: 0, features: [] };
+  }
+  const st = await WailsApp.GetLicenseStatus();
+  return st as unknown as LicenseStatus;
+}
+
+export async function importLicenseDialog(): Promise<LicenseStatus> {
+  const st = await WailsApp.ImportLicenseDialog();
+  return st as unknown as LicenseStatus;
+}
+
+export async function installLicenseText(raw: string): Promise<LicenseStatus> {
+  const st = await WailsApp.InstallLicenseText(raw);
+  return st as unknown as LicenseStatus;
+}
+
+export async function removeLicense(): Promise<LicenseStatus> {
+  const st = await WailsApp.RemoveLicense();
+  return st as unknown as LicenseStatus;
+}
+
+export async function getAppVersion(): Promise<AppVersionInfo> {
+  if (!isWailsRuntime()) {
+    return { version: '0.4.0', platform: 'browser', defaultManifestUrl: '' };
+  }
+  const info = await WailsApp.GetAppVersion();
+  return info as AppVersionInfo;
+}
+
+export async function checkForUpdates(manifestUrl: string): Promise<UpdateCheckResult> {
+  const res = await WailsApp.CheckForUpdates(manifestUrl);
+  return res as unknown as UpdateCheckResult;
+}
+
+export async function downloadVerifiedUpdate(manifestUrl: string): Promise<UpdateDownloadResult> {
+  const res = await WailsApp.DownloadVerifiedUpdate(manifestUrl);
+  return res as UpdateDownloadResult;
 }
 
 export function onWorkspaceTreeChanged(handler: () => void): () => void {

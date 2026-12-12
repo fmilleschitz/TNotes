@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/fmilleschitz/TNotes/internal/license"
 	"github.com/fmilleschitz/TNotes/internal/snippets"
 )
 
@@ -275,4 +276,52 @@ func indexOf(s, substr string) int {
 		}
 	}
 	return -1
+}
+
+func TestAppMilestone4_OfflineLicenseAndVersion(t *testing.T) {
+	pub, priv, err := license.GenerateKeyPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("TNOTES_LICENSE_PUBLIC_KEY", license.EncodePublicKey(pub))
+
+	application := NewApp()
+	defer application.Shutdown(context.Background())
+
+	ver := application.GetAppVersion()
+	if ver.Version == "" || ver.Platform == "" {
+		t.Fatalf("unexpected app version info: %+v", ver)
+	}
+
+	if st := application.GetLicenseStatus(); st.Mode != license.ModeCommunity {
+		t.Fatalf("expected community mode before license install, got %+v", st)
+	}
+
+	signed, err := license.Sign(priv, license.License{
+		ID:           "lic-app-test",
+		Organization: "Enterprise Test GmbH",
+		SeatEmail:    "user@enterprise.test",
+		Seats:        50,
+		Features:     []string{license.FeatureTeamWorkspaces, license.FeatureReviewWorkflows},
+		IssuedAt:     time.Now().UTC(),
+		ExpiresAt:    time.Now().UTC().AddDate(1, 0, 0),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	installed, err := application.InstallLicenseText(string(signed))
+	if err != nil || !installed.Valid || installed.Mode != license.ModeEnterprise {
+		t.Fatalf("InstallLicenseText failed: err=%v status=%+v", err, installed)
+	}
+
+	if st := application.GetLicenseStatus(); !st.Valid || st.License.Organization != "Enterprise Test GmbH" {
+		t.Fatalf("GetLicenseStatus mismatch after install: %+v", st)
+	}
+
+	removed, err := application.RemoveLicense()
+	if err != nil || removed.Mode != license.ModeCommunity {
+		t.Fatalf("RemoveLicense failed: err=%v status=%+v", err, removed)
+	}
 }

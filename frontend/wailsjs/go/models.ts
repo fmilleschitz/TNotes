@@ -1,5 +1,21 @@
 export namespace app {
 	
+	export class AppVersionInfo {
+	    version: string;
+	    platform: string;
+	    defaultManifestUrl: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new AppVersionInfo(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.version = source["version"];
+	        this.platform = source["platform"];
+	        this.defaultManifestUrl = source["defaultManifestUrl"];
+	    }
+	}
 	export class FileContent {
 	    path: string;
 	    name: string;
@@ -418,6 +434,97 @@ export namespace git {
 
 }
 
+export namespace license {
+	
+	export class License {
+	    id: string;
+	    organization: string;
+	    seatEmail?: string;
+	    seats: number;
+	    features: string[];
+	    // Go type: time
+	    issuedAt: any;
+	    // Go type: time
+	    expiresAt: any;
+	
+	    static createFrom(source: any = {}) {
+	        return new License(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.organization = source["organization"];
+	        this.seatEmail = source["seatEmail"];
+	        this.seats = source["seats"];
+	        this.features = source["features"];
+	        this.issuedAt = this.convertValues(source["issuedAt"], null);
+	        this.expiresAt = this.convertValues(source["expiresAt"], null);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class Status {
+	    valid: boolean;
+	    mode: string;
+	    license?: License;
+	    filePath?: string;
+	    error?: string;
+	    daysRemaining: number;
+	    features: string[];
+	
+	    static createFrom(source: any = {}) {
+	        return new Status(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.valid = source["valid"];
+	        this.mode = source["mode"];
+	        this.license = this.convertValues(source["license"], License);
+	        this.filePath = source["filePath"];
+	        this.error = source["error"];
+	        this.daysRemaining = source["daysRemaining"];
+	        this.features = source["features"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+
+}
+
 export namespace snippets {
 	
 	export class CodeNote {
@@ -491,6 +598,93 @@ export namespace snippets {
 	        this.tag = source["tag"];
 	        this.count = source["count"];
 	    }
+	}
+
+}
+
+export namespace updater {
+	
+	export class Artifact {
+	    url: string;
+	    sha256: string;
+	    size?: number;
+	    kind?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new Artifact(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.url = source["url"];
+	        this.sha256 = source["sha256"];
+	        this.size = source["size"];
+	        this.kind = source["kind"];
+	    }
+	}
+	export class DownloadResult {
+	    version: string;
+	    filePath: string;
+	    sha256: string;
+	    size: number;
+	    verified: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new DownloadResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.version = source["version"];
+	        this.filePath = source["filePath"];
+	        this.sha256 = source["sha256"];
+	        this.size = source["size"];
+	        this.verified = source["verified"];
+	    }
+	}
+	export class UpdateCheckResult {
+	    currentVersion: string;
+	    latestVersion: string;
+	    updateAvailable: boolean;
+	    platform: string;
+	    publishedAt?: string;
+	    releaseNotes?: string;
+	    manifestUrl: string;
+	    artifact?: Artifact;
+	
+	    static createFrom(source: any = {}) {
+	        return new UpdateCheckResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.currentVersion = source["currentVersion"];
+	        this.latestVersion = source["latestVersion"];
+	        this.updateAvailable = source["updateAvailable"];
+	        this.platform = source["platform"];
+	        this.publishedAt = source["publishedAt"];
+	        this.releaseNotes = source["releaseNotes"];
+	        this.manifestUrl = source["manifestUrl"];
+	        this.artifact = this.convertValues(source["artifact"], Artifact);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
 	}
 
 }

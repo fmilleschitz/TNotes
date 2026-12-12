@@ -7,6 +7,7 @@
   import NotesPanel from './components/NotesPanel.svelte';
   import SnippetsPanel from './components/SnippetsPanel.svelte';
   import ExportModal from './components/ExportModal.svelte';
+  import SettingsModal from './components/SettingsModal.svelte';
   import TabBar from './components/TabBar.svelte';
   import StatusBar from './components/StatusBar.svelte';
   import CommandPalette from './components/CommandPalette.svelte';
@@ -97,6 +98,18 @@
       category: 'Export',
       label: 'Export Active Document as PDF (Headless Edge)...',
       run: () => store.openExportModal('pdf'),
+    },
+    {
+      id: 'license.manage',
+      category: 'Enterprise',
+      label: 'Manage Offline Ed25519 License...',
+      run: () => store.openSettingsModal('license'),
+    },
+    {
+      id: 'updater.check',
+      category: 'Release',
+      label: 'Check for TNotes Updates (SHA-256 Verified)...',
+      run: () => store.openSettingsModal('updates'),
     },
     {
       id: 'workspace.open',
@@ -418,6 +431,16 @@
           <span class="rail-glyph">⇪</span>
           <span class="rail-label">Export</span>
         </button>
+
+        <button
+          type="button"
+          class="rail-btn"
+          title="Enterprise License & Auto-Updater"
+          onclick={() => store.openSettingsModal('license')}
+        >
+          <span class="rail-glyph">⚙</span>
+          <span class="rail-label">Lic/Upd</span>
+        </button>
       </div>
     </nav>
 
@@ -610,7 +633,7 @@
         {:else}
           <div class="welcome">
             <div class="welcome-card">
-              <div class="brand-badge">TNotes · Milestone 3</div>
+              <div class="brand-badge">TNotes v{store.appVersion.version} · Enterprise Ready</div>
               <h1>Technical Documentation, Git-Native &amp; Offline-First.</h1>
               <p class="lead">
                 Markdown + KaTeX live preview, CodeMirror 6 Tab-stop snippets, SQLite FTS5 code notes, side-by-side Git diffs, shared <code>.doceditor/</code> team workspaces, and GitHub/GitLab inline reviews.
@@ -681,6 +704,8 @@
     gitSummary={store.gitSummary}
     activePR={store.activePR}
     activeFileCommentCount={store.activeFileReviewComments.length}
+    licenseStatus={store.licenseStatus}
+    appVersion={store.appVersion.version}
     activeTab={store.activeTab}
     cursor={store.cursor}
     scrollSyncEnabled={store.scrollSyncEnabled}
@@ -691,6 +716,7 @@
       store.showSidebar = true;
       void store.refreshGit();
     }}
+    onOpenSettings={(tab) => store.openSettingsModal(tab)}
     onToggleScrollSync={() => (store.scrollSyncEnabled = !store.scrollSyncEnabled)}
     onTogglePreview={() => (store.showPreview = !store.showPreview)}
     onOpenExport={() => store.openExportModal('html')}
@@ -717,6 +743,19 @@
     onExportHTML={(opts) => store.exportActiveToHTML(opts)}
     onExportPDF={(opts) => store.exportActiveToPDF(opts)}
     onClose={() => (store.exportModalOpen = false)}
+  />
+
+  <SettingsModal
+    open={store.settingsModalOpen}
+    initialTab={store.settingsInitialTab}
+    licenseStatus={store.licenseStatus}
+    appVersion={store.appVersion}
+    onImportLicenseFile={() => store.importLicenseFile()}
+    onInstallLicenseText={(raw) => store.installLicenseText(raw)}
+    onRemoveLicense={() => store.removeLicense()}
+    onCheckUpdates={(url) => store.checkForUpdates(url)}
+    onDownloadUpdate={(url) => store.downloadVerifiedUpdate(url)}
+    onClose={() => (store.settingsModalOpen = false)}
   />
 </div>
 

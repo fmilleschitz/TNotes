@@ -1,5 +1,6 @@
 import * as api from '../lib/api';
 import type {
+  AppVersionInfo,
   BrowserStatus,
   CodeNote,
   CreatePRRequest,
@@ -11,6 +12,7 @@ import type {
   GitFileDiff,
   GitRepoSummary,
   HTMLOptions,
+  LicenseStatus,
   OpenTab,
   PDFOptions,
   PaletteMode,
@@ -21,6 +23,8 @@ import type {
   Snippet,
   TagCount,
   TeamConfig,
+  UpdateCheckResult,
+  UpdateDownloadResult,
 } from '../lib/types';
 
 export class WorkspaceStore {
@@ -77,6 +81,21 @@ export class WorkspaceStore {
   exportModalOpen = $state(false);
   exportInitialFormat = $state<'html' | 'pdf'>('html');
 
+  // Milestone 4: Offline Ed25519 License & SHA-256 Auto-Updater
+  licenseStatus = $state<LicenseStatus>({
+    valid: false,
+    mode: 'community',
+    daysRemaining: 0,
+    features: [],
+  });
+  appVersion = $state<AppVersionInfo>({
+    version: '0.4.0',
+    platform: '',
+    defaultManifestUrl: '',
+  });
+  settingsModalOpen = $state(false);
+  settingsInitialTab = $state<'license' | 'updates'>('license');
+
   statusMessage = $state('');
   cursor = $state<CursorMetrics>({
     line: 1,
@@ -131,6 +150,7 @@ export class WorkspaceStore {
       this.detectPDFBrowser(),
       this.refreshTeamConfig(),
       this.refreshGit(),
+      this.refreshLicenseAndVersion(),
     ]);
 
     this.unsubs.push(
@@ -794,6 +814,54 @@ export class WorkspaceStore {
   openPalette(mode: PaletteMode): void {
     this.paletteMode = mode;
     this.paletteOpen = true;
+  }
+
+  // --- Milestone 4: Offline License & Auto-Updater ---
+
+  async refreshLicenseAndVersion(): Promise<void> {
+    try {
+      const [st, ver] = await Promise.all([api.getLicenseStatus(), api.getAppVersion()]);
+      this.licenseStatus = st;
+      this.appVersion = ver;
+    } catch {
+      // Non-fatal
+    }
+  }
+
+  openSettingsModal(tab: 'license' | 'updates'): void {
+    this.settingsInitialTab = tab;
+    this.settingsModalOpen = true;
+  }
+
+  async importLicenseFile(): Promise<void> {
+    const st = await api.importLicenseDialog();
+    this.licenseStatus = st;
+    if (st.valid && st.license) {
+      this.notify(`Activated Enterprise license for ${st.license.organization}`, 3500);
+    }
+  }
+
+  async installLicenseText(raw: string): Promise<void> {
+    const st = await api.installLicenseText(raw);
+    this.licenseStatus = st;
+    if (st.valid && st.license) {
+      this.notify(`Activated Enterprise license for ${st.license.organization}`, 3500);
+    }
+  }
+
+  async removeLicense(): Promise<void> {
+    this.licenseStatus = await api.removeLicense();
+    this.notify('Removed enterprise license (Community mode)', 2400);
+  }
+
+  async checkForUpdates(manifestUrl: string): Promise<UpdateCheckResult> {
+    return api.checkForUpdates(manifestUrl);
+  }
+
+  async downloadVerifiedUpdate(manifestUrl: string): Promise<UpdateDownloadResult> {
+    const res = await api.downloadVerifiedUpdate(manifestUrl);
+    this.notify(`Verified update v${res.version} saved to ${res.filePath}`, 4500);
+    return res;
   }
 
   closePalette(): void {

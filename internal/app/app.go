@@ -11,8 +11,10 @@ import (
 
 	"github.com/fmilleschitz/TNotes/internal/export"
 	"github.com/fmilleschitz/TNotes/internal/git"
+	"github.com/fmilleschitz/TNotes/internal/license"
 	"github.com/fmilleschitz/TNotes/internal/renderer"
 	"github.com/fmilleschitz/TNotes/internal/snippets"
+	"github.com/fmilleschitz/TNotes/internal/updater"
 	"github.com/fmilleschitz/TNotes/internal/workspace"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
@@ -24,14 +26,17 @@ const (
 
 // App exposes TNotes backend capabilities to the Svelte frontend via Wails bindings.
 type App struct {
-	ctx          context.Context
-	registry     *renderer.Registry
-	exporter     *export.Service
-	snippetMgr   *snippets.SnippetManager
-	noteStore    *snippets.NoteStore
-	gitRunner    *git.Runner
-	reviewClient *git.ReviewClient
-	tokenStore   *git.TokenStore
+	ctx           context.Context
+	registry      *renderer.Registry
+	exporter      *export.Service
+	snippetMgr    *snippets.SnippetManager
+	noteStore     *snippets.NoteStore
+	gitRunner     *git.Runner
+	reviewClient  *git.ReviewClient
+	tokenStore    *git.TokenStore
+	licenseStore  *license.Store
+	updaterClient *updater.Client
+	appDataDir    string
 
 	mu            sync.RWMutex
 	workspaceRoot string
@@ -39,7 +44,8 @@ type App struct {
 }
 
 // NewApp constructs a new App with the DocumentEngine registry, export pipeline,
-// YAML/MD snippet manager, pure-Go SQLite FTS5 code-notes store, and Git/Review clients.
+// YAML/MD snippet manager, pure-Go SQLite FTS5 code-notes store, Git/Review clients,
+// offline Ed25519 license store, and SHA-256 verified auto-updater.
 func NewApp() *App {
 	mdEngine := renderer.NewMarkdownEngine()
 	expSvc := export.NewService(mdEngine)
@@ -57,15 +63,20 @@ func NewApp() *App {
 	snipMgr, _ := snippets.NewSnippetManager(filepath.Join(dataDir, "snippets"))
 	noteStore, _ := snippets.NewNoteStore(filepath.Join(dataDir, "notes.db"))
 	tokenStore := git.NewTokenStore(filepath.Join(dataDir, "review-tokens.json"))
+	verifier, _ := license.NewDefaultVerifier()
+	licStore := license.NewStore(filepath.Join(dataDir, "license.tnotes-license"), verifier)
 
 	return &App{
-		registry:     reg,
-		exporter:     expSvc,
-		snippetMgr:   snipMgr,
-		noteStore:    noteStore,
-		gitRunner:    git.NewRunner(),
-		reviewClient: git.NewReviewClient(),
-		tokenStore:   tokenStore,
+		registry:      reg,
+		exporter:      expSvc,
+		snippetMgr:    snipMgr,
+		noteStore:     noteStore,
+		gitRunner:     git.NewRunner(),
+		reviewClient:  git.NewReviewClient(),
+		tokenStore:    tokenStore,
+		licenseStore:  licStore,
+		updaterClient: updater.NewClient(),
+		appDataDir:    dataDir,
 	}
 }
 

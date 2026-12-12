@@ -6,7 +6,15 @@
   "frontend:build": "bun run build",
   "frontend:dev:watcher": "bun run dev",
   "frontend:dev:serverUrl": "auto",
+  "nsisType": "multiple",
   "author": {
     "name": "fmilleschitz"
+  },
+  "info": {
+    "companyName": "TNotes",
+    "productName": "TNotes",
+    "productVersion": "0.4.0",
+    "copyright": "Copyright (c) 2026 fmilleschitz (MIT License)",
+    "comments": "Native offline-first technical documentation editor"
   }
 }
