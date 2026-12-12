@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -63,6 +64,12 @@ func (a *App) InstallLicenseText(raw string) (license.Status, error) {
 	return a.licenseStore.Install([]byte(strings.TrimSpace(raw)))
 }
 
+// HasLicenseFeature checks whether the active offline-verified Enterprise license grants feature (GAP-01.1).
+func (a *App) HasLicenseFeature(feature string) bool {
+	st := a.GetLicenseStatus()
+	return st.Valid && st.License != nil && st.License.HasFeature(feature)
+}
+
 // RemoveLicense removes the locally installed enterprise license file.
 func (a *App) RemoveLicense() (license.Status, error) {
 	if a.licenseStore == nil {
@@ -97,4 +104,56 @@ func (a *App) DownloadVerifiedUpdate(manifestURL string) (updater.DownloadResult
 	}
 	updatesDir := filepath.Join(a.appDataDir, "updates")
 	return a.updaterClient.DownloadAndVerify(a.activeContext(), manifestURL, updatesDir)
+}
+
+// LaunchVerifiedUpdate launches a downloaded Windows installer or reveals the verified update
+// package in the OS file manager on Linux/macOS, strictly enforcing containment in `<appDataDir>/updates` (GAP-01.3).
+func (a *App) LaunchVerifiedUpdate(filePath string) error {
+	filePath = strings.TrimSpace(filePath)
+	if filePath == "" {
+		return errors.New("update file path is required")
+	}
+	updatesDir := filepath.Join(a.appDataDir, "updates")
+	absUpdates, err := filepath.Abs(updatesDir)
+	if err != nil {
+		return fmt.Errorf("resolve updates dir: %w", err)
+	}
+	evalUpdates := absUpdates
+	if resolved, rErr := filepath.EvalSymlinks(absUpdates); rErr == nil {
+		evalUpdates = resolved
+	}
+
+	resolvedTarget, err := filepath.EvalSymlinks(filePath)
+	if err != nil {
+		return fmt.Errorf("verified update file not found: %w", err)
+	}
+	if !isWithinDir(evalUpdates, resolvedTarget) {
+		return errors.New("refusing to launch file outside verified updates directory")
+	}
+	info, err := os.Stat(resolvedTarget)
+	if err != nil || info.IsDir() {
+		return errors.New("verified update path is not a regular file")
+	}
+
+	var cmd *exec.Cmd
+	switch runtime.GOOS {
+	case "windows":
+		ext := strings.ToLower(filepath.Ext(resolvedTarget))
+		switch ext {
+		case ".exe":
+			cmd = exec.Command(resolvedTarget)
+		case ".msi":
+			cmd = exec.Command("msiexec", "/i", resolvedTarget)
+		default:
+			cmd = exec.Command("explorer.exe", "/select,"+resolvedTarget)
+		}
+	case "darwin":
+		cmd = exec.Command("open", "-R", resolvedTarget)
+	default:
+		cmd = exec.Command("xdg-open", filepath.Dir(resolvedTarget))
+	}
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("launch verified update: %w", err)
+	}
+	return nil
 }

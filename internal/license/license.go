@@ -339,7 +339,8 @@ func (s *Store) evaluateBytes(raw []byte) Status {
 		}
 	}
 
-	remaining := int(math.Ceil(time.Until(lic.ExpiresAt).Hours() / 24))
+	now := s.verifier.now().UTC()
+	remaining := int(math.Ceil(lic.ExpiresAt.Sub(now).Hours() / 24))
 	if remaining < 0 {
 		remaining = 0
 	}

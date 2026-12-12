@@ -79,6 +79,7 @@ export namespace app {
 	    includeMath: boolean;
 	    includeToc: boolean;
 	    theme: string;
+	    sourcePath?: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new HTMLExportOptions(source);
@@ -92,6 +93,7 @@ export namespace app {
 	        this.includeMath = source["includeMath"];
 	        this.includeToc = source["includeToc"];
 	        this.theme = source["theme"];
+	        this.sourcePath = source["sourcePath"];
 	    }
 	}
 	export class PDFBrowserStatus {
@@ -122,6 +124,7 @@ export namespace app {
 	    includeMath: boolean;
 	    pageSize?: string;
 	    browserOverride?: string;
+	    sourcePath?: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new PDFExportOptions(source);
@@ -138,6 +141,7 @@ export namespace app {
 	        this.includeMath = source["includeMath"];
 	        this.pageSize = source["pageSize"];
 	        this.browserOverride = source["browserOverride"];
+	        this.sourcePath = source["sourcePath"];
 	    }
 	}
 	export class WorkspaceInfo {
@@ -267,6 +271,7 @@ export namespace git {
 	}
 	export class FileStatus {
 	    path: string;
+	    workspacePath?: string;
 	    origPath?: string;
 	    index: string;
 	    workDir: string;
@@ -282,6 +287,7 @@ export namespace git {
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.path = source["path"];
+	        this.workspacePath = source["workspacePath"];
 	        this.origPath = source["origPath"];
 	        this.index = source["index"];
 	        this.workDir = source["workDir"];
@@ -326,12 +332,14 @@ export namespace git {
 	export class RemoteInfo {
 	    provider: string;
 	    host: string;
+	    apiHost: string;
 	    apiBaseUrl: string;
 	    owner: string;
 	    repo: string;
 	    projectPath: string;
 	    webUrl: string;
 	    hasToken: boolean;
+	    crossHostOverride?: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new RemoteInfo(source);
@@ -341,12 +349,14 @@ export namespace git {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.provider = source["provider"];
 	        this.host = source["host"];
+	        this.apiHost = source["apiHost"];
 	        this.apiBaseUrl = source["apiBaseUrl"];
 	        this.owner = source["owner"];
 	        this.repo = source["repo"];
 	        this.projectPath = source["projectPath"];
 	        this.webUrl = source["webUrl"];
 	        this.hasToken = source["hasToken"];
+	        this.crossHostOverride = source["crossHostOverride"];
 	    }
 	}
 	export class RepoSummary {

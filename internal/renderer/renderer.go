@@ -38,11 +38,51 @@ func NewRegistry(defaultEngine DocumentEngine) *Registry {
 	}
 }
 
-// NewDefaultRegistry initializes a Registry preloaded with the Goldmark Markdown engine.
+// NewDefaultRegistry initializes a Registry preloaded with the Goldmark Markdown engine
+// and a Chroma-backed CodeEngine for source/config files (BUG-11.3).
 func NewDefaultRegistry() *Registry {
 	md := NewMarkdownEngine()
 	reg := NewRegistry(md)
 	reg.Register(md, ".md", ".markdown", ".mdown", ".mkd", ".mdx")
+
+	codeExts := map[string]string{
+		".go":     "go",
+		".ts":     "typescript",
+		".tsx":    "tsx",
+		".mts":    "typescript",
+		".js":     "javascript",
+		".jsx":    "jsx",
+		".mjs":    "javascript",
+		".cjs":    "javascript",
+		".py":     "python",
+		".rs":     "rust",
+		".java":   "java",
+		".c":      "c",
+		".h":      "c",
+		".cpp":    "cpp",
+		".cc":     "cpp",
+		".hpp":    "cpp",
+		".cs":     "csharp",
+		".sql":    "sql",
+		".json":   "json",
+		".yaml":   "yaml",
+		".yml":    "yaml",
+		".toml":   "toml",
+		".xml":    "xml",
+		".html":   "html",
+		".htm":    "html",
+		".css":    "css",
+		".scss":   "scss",
+		".sh":     "bash",
+		".bash":   "bash",
+		".zsh":    "bash",
+		".ps1":    "powershell",
+		".svelte": "html",
+		".txt":    "text",
+	}
+	for ext, lang := range codeExts {
+		reg.Register(NewCodeEngine(lang), ext)
+	}
 	return reg
 }
 

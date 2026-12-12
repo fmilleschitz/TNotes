@@ -294,6 +294,7 @@
                 type="button"
                 class="mini-btn danger"
                 onclick={async () => {
+                  if (!window.confirm(`Delete code note "${note.title}"?`)) return;
                   await onDeleteNote(note.id);
                   await onSearch(query, selectedTag, selectedLang);
                 }}

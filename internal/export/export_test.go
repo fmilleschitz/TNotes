@@ -134,3 +134,59 @@ func TestDiscoverBrowser_InvalidOverrideReturnsNotFound(t *testing.T) {
 		t.Fatalf("expected Found=false for nonexistent override, got %+v", status)
 	}
 }
+
+func TestDiscoverBrowser_RejectsNonBrowserBinaryOverride(t *testing.T) {
+	// SEC-02: Arbitrary binaries like /bin/sh must be rejected by BrowserOverride allowlist.
+	status := DiscoverBrowser("/bin/sh")
+	if status.Found {
+		t.Fatalf("expected non-browser binary override /bin/sh to be rejected, got %+v", status)
+	}
+}
+
+func TestBuildStandaloneHTML_SanitizesCSS_FixesTitleEscape_AndInlinesImages(t *testing.T) {
+	svc := NewService(renderer.NewMarkdownEngine())
+	ws := t.TempDir()
+	outside := filepath.Join(t.TempDir(), "secret.png")
+	_ = os.WriteFile(outside, []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'}, 0o644)
+
+	imgDir := filepath.Join(ws, "docs", "img")
+	if err := os.MkdirAll(imgDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	pngBytes := []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 0x00, 0x01}
+	if err := os.WriteFile(filepath.Join(imgDir, "diagram.png"), pngBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	md := "# Title\n\n![ok](img/diagram.png)\n\n![escape](../../secret.png)\n"
+	out, err := svc.BuildStandaloneHTML(context.Background(), md, HTMLOptions{
+		Title:         `Architecture "v2"`,
+		CustomCSS:     `body { color: red; } </StYlE ><script>alert(1)</script>`,
+		WorkspaceRoot: ws,
+		DocumentDir:   filepath.Join(ws, "docs"),
+	})
+	if err != nil {
+		t.Fatalf("BuildStandaloneHTML failed: %v", err)
+	}
+	if strings.Contains(out, "<script>alert(1)</script>") {
+		t.Fatalf("custom CSS style-breakout was not sanitized:\n%s", out)
+	}
+	if strings.Contains(out, `\\"v2\\"`) || strings.Contains(out, `\\&quot;`) {
+		t.Fatalf("CSS title appears double-escaped:\n%s", out)
+	}
+	if !strings.Contains(out, `src="data:image/png;base64,`) {
+		t.Fatalf("expected workspace image to be inlined as base64 data URI")
+	}
+	if strings.Contains(out, `secret.png`+`"`) && strings.Contains(out, "data:image/png;base64,"+string(outside)) {
+		t.Fatalf("outside image must never be inlined")
+	}
+}
+
+func TestCompareDottedVersion(t *testing.T) {
+	if compareDottedVersion("100.0.0.0", "99.9.9.9") <= 0 {
+		t.Fatal("expected 100.0.0.0 > 99.9.9.9 numerically")
+	}
+	if compareDottedVersion("158.0.4370.61", "158.0.4370.9") <= 0 {
+		t.Fatal("expected 158.0.4370.61 > 158.0.4370.9 numerically")
+	}
+}

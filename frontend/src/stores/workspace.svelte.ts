@@ -97,6 +97,7 @@ export class WorkspaceStore {
   settingsInitialTab = $state<'license' | 'updates'>('license');
 
   statusMessage = $state('');
+  startupWarnings = $state<string[]>([]);
   cursor = $state<CursorMetrics>({
     line: 1,
     col: 1,
@@ -108,6 +109,11 @@ export class WorkspaceStore {
   private recentlySaved = new Map<string, number>();
   private statusTimer: ReturnType<typeof setTimeout> | null = null;
   private unsubs: Array<() => void> = [];
+  private gitSummaryInFlight: Promise<void> | null = null;
+  private gitSummaryQueued = false;
+  private gitFullInFlight: Promise<void> | null = null;
+  private gitFullQueued = false;
+  private lastSyncedDirty = false;
 
   activeTab = $derived.by(() => {
     if (!this.activeTabPath) return null;
@@ -151,26 +157,41 @@ export class WorkspaceStore {
       this.refreshTeamConfig(),
       this.refreshGit(),
       this.refreshLicenseAndVersion(),
+      api
+        .getStartupWarnings()
+        .then((warnings) => {
+          this.startupWarnings = warnings;
+          if (warnings.length > 0) {
+            this.notify(`Startup warning: ${warnings[0]}`, 6000);
+          }
+        })
+        .catch(() => {}),
     ]);
 
     this.unsubs.push(
       api.onWorkspaceTreeChanged(() => {
         void this.refreshTree();
-        void this.refreshSnippets();
-        void this.refreshGit();
-        void this.refreshTeamConfig();
+        void this.refreshGitSummaryOnly();
       }),
       api.onWorkspaceFileChanged((evt) => {
         void this.handleExternalFileEvent(evt);
-        if (evt.path.startsWith('.doceditor/snippets/')) {
+        if (evt.path === '.doceditor/snippets' || evt.path.startsWith('.doceditor/snippets/')) {
           void this.refreshSnippets();
         }
-        if (evt.path.startsWith('.doceditor/')) {
+        if (evt.path === '.doceditor' || evt.path.startsWith('.doceditor/')) {
           void this.refreshTeamConfig();
         }
         void this.refreshGitSummaryOnly();
       })
     );
+  }
+
+  private syncDirtyFlag(): void {
+    const hasDirty = this.tabs.some((t) => t.dirty);
+    if (hasDirty !== this.lastSyncedDirty) {
+      this.lastSyncedDirty = hasDirty;
+      void api.setHasDirtyTabs(hasDirty).catch(() => {});
+    }
   }
 
   destroy(): void {
@@ -206,7 +227,13 @@ export class WorkspaceStore {
     }
   }
 
-  async openWorkspaceDialog(): Promise<void> {
+  async openWorkspaceDialog(): Promise<boolean> {
+    if (this.dirtyPaths.size > 0) {
+      const proceed = window.confirm(
+        `You have ${this.dirtyPaths.size} unsaved file(s). Switch workspace and discard unsaved changes?`
+      );
+      if (!proceed) return false;
+    }
     try {
       const ws = await api.openWorkspaceDialog();
       if (ws.root && ws.root !== this.workspaceRoot) {
@@ -217,6 +244,7 @@ export class WorkspaceStore {
         this.pullRequests = [];
         this.reviewComments = [];
         this.expandedDirs = new Set();
+        this.syncDirtyFlag();
         this.applyWorkspace(ws.root, ws.name, ws.files);
         await Promise.all([
           this.refreshSnippets(),
@@ -224,9 +252,12 @@ export class WorkspaceStore {
           this.refreshGit(),
         ]);
         this.notify(`Opened workspace: ${ws.name}`);
+        return true;
       }
+      return false;
     } catch (err) {
       this.notify(`Open workspace failed: ${err instanceof Error ? err.message : String(err)}`);
+      return false;
     }
   }
 
@@ -286,6 +317,7 @@ export class WorkspaceStore {
     if (tab.content === newContent) return;
     tab.content = newContent;
     tab.dirty = tab.content !== tab.savedContent;
+    this.syncDirtyFlag();
   }
 
   async saveTab(path?: string): Promise<void> {
@@ -296,19 +328,17 @@ export class WorkspaceStore {
 
     try {
       this.recentlySaved.set(tab.path, Date.now());
-      await api.saveFile(tab.path, tab.content);
-      // If `.doceditor/` formatting rules modified whitespace/newline on save, keep buffer in sync.
-      if (this.teamConfig?.initialized) {
-        const refreshed = await api.readFile(tab.path);
-        if (refreshed.content !== tab.content) {
-          tab.content = refreshed.content;
-          this.tabRevisions = { ...this.tabRevisions, [tab.path]: (this.tabRevisions[tab.path] ?? 0) + 1 };
-        }
+      // SaveFile returns formatted content in a single IPC round-trip (OPT-04.2).
+      const saved = await api.saveFile(tab.path, tab.content);
+      if (saved.content !== tab.content) {
+        tab.content = saved.content;
+        this.tabRevisions = { ...this.tabRevisions, [tab.path]: (this.tabRevisions[tab.path] ?? 0) + 1 };
       }
       tab.savedContent = tab.content;
       tab.dirty = false;
       tab.externallyModified = false;
-      tab.modifiedAt = Date.now();
+      tab.modifiedAt = saved.modifiedAt || Date.now();
+      this.syncDirtyFlag();
       this.notify(`Saved ${tab.name}`, 1800);
       void this.refreshGitSummaryOnly();
     } catch (err) {
@@ -339,6 +369,7 @@ export class WorkspaceStore {
         this.activeTabPath = nextTabs[nextIndex].path;
       }
     }
+    this.syncDirtyFlag();
   }
 
   async reloadTabFromDisk(path: string): Promise<void> {
@@ -352,6 +383,7 @@ export class WorkspaceStore {
       tab.modifiedAt = file.modifiedAt;
       tab.externallyModified = false;
       this.tabRevisions = { ...this.tabRevisions, [path]: (this.tabRevisions[path] ?? 0) + 1 };
+      this.syncDirtyFlag();
       this.notify(`Reloaded ${tab.name}`, 1800);
     } catch (err) {
       this.notify(`Reload failed: ${err instanceof Error ? err.message : String(err)}`);
@@ -398,7 +430,57 @@ export class WorkspaceStore {
     }
   }
 
-  async deletePath(path: string, isDir: boolean): Promise<void> {
+  async renamePath(oldPath: string, newPath: string): Promise<boolean> {
+    const trimmedOld = oldPath.trim();
+    const trimmedNew = newPath.trim().replace(/^\/+/, '');
+    if (!trimmedOld || !trimmedNew || trimmedOld === trimmedNew) return false;
+
+    try {
+      await api.renamePath(trimmedOld, trimmedNew);
+      const oldPrefix = `${trimmedOld}/`;
+      const nextRevs = { ...this.tabRevisions };
+      for (const tab of this.tabs) {
+        if (tab.path === trimmedOld || tab.path.startsWith(oldPrefix)) {
+          const prevPath = tab.path;
+          const mappedPath =
+            tab.path === trimmedOld ? trimmedNew : `${trimmedNew}/${tab.path.slice(oldPrefix.length)}`;
+          const newName = mappedPath.includes('/') ? mappedPath.slice(mappedPath.lastIndexOf('/') + 1) : mappedPath;
+          const newExt = newName.includes('.') ? newName.slice(newName.lastIndexOf('.')).toLowerCase() : '';
+          tab.path = mappedPath;
+          tab.name = newName;
+          tab.extension = newExt;
+          if (this.activeTabPath === prevPath) {
+            this.activeTabPath = mappedPath;
+          }
+          nextRevs[mappedPath] = (nextRevs[prevPath] ?? 0) + 1;
+          delete nextRevs[prevPath];
+        }
+      }
+      this.tabRevisions = nextRevs;
+
+      const nextExpanded = new Set<string>();
+      for (const dir of this.expandedDirs) {
+        if (dir === trimmedOld) {
+          nextExpanded.add(trimmedNew);
+        } else if (dir.startsWith(oldPrefix)) {
+          nextExpanded.add(`${trimmedNew}/${dir.slice(oldPrefix.length)}`);
+        } else {
+          nextExpanded.add(dir);
+        }
+      }
+      this.expandedDirs = nextExpanded;
+
+      await this.refreshTree();
+      void this.refreshGitSummaryOnly();
+      this.notify(`Renamed ${trimmedOld} → ${trimmedNew}`, 2200);
+      return true;
+    } catch (err) {
+      this.notify(`Rename failed: ${err instanceof Error ? err.message : String(err)}`, 4000);
+      return false;
+    }
+  }
+
+  async deletePath(path: string, isDir: boolean): Promise<boolean> {
     try {
       await api.deletePath(path);
       if (isDir) {
@@ -414,8 +496,10 @@ export class WorkspaceStore {
       await this.refreshTree();
       void this.refreshGitSummaryOnly();
       this.notify(`Deleted ${path}`, 2000);
+      return true;
     } catch (err) {
       this.notify(`Delete failed: ${err instanceof Error ? err.message : String(err)}`);
+      return false;
     }
   }
 
@@ -516,7 +600,7 @@ export class WorkspaceStore {
   async exportActiveToHTML(opts: HTMLOptions): Promise<void> {
     const tab = this.activeTab;
     if (!tab) return;
-    const savedPath = await api.exportHTMLDialog(tab.name, tab.content, opts);
+    const savedPath = await api.exportHTMLDialog(tab.name, tab.content, { ...opts, sourcePath: tab.path });
     if (savedPath) {
       this.notify(`Exported HTML → ${savedPath}`, 4000);
     }
@@ -525,7 +609,7 @@ export class WorkspaceStore {
   async exportActiveToPDF(opts: PDFOptions): Promise<void> {
     const tab = this.activeTab;
     if (!tab) return;
-    const savedPath = await api.exportPDFDialog(tab.name, tab.content, opts);
+    const savedPath = await api.exportPDFDialog(tab.name, tab.content, { ...opts, sourcePath: tab.path });
     if (savedPath) {
       this.notify(`Exported PDF → ${savedPath}`, 4000);
     }
@@ -534,34 +618,61 @@ export class WorkspaceStore {
   // --- Milestone 3: Git Core, Diff, Team Workspaces & PR/MR Reviews ---
 
   async refreshGitSummaryOnly(): Promise<void> {
-    try {
-      this.gitSummary = await api.gitSummary();
-    } catch {
-      // Non-fatal
+    // Coalesce overlapping watcher-triggered Git status refreshes (OPT-04.3).
+    if (this.gitSummaryInFlight) {
+      this.gitSummaryQueued = true;
+      return this.gitSummaryInFlight;
     }
+    const run = (async () => {
+      try {
+        do {
+          this.gitSummaryQueued = false;
+          this.gitSummary = await api.gitSummary();
+        } while (this.gitSummaryQueued);
+      } catch {
+        // Non-fatal
+      } finally {
+        this.gitSummaryInFlight = null;
+      }
+    })();
+    this.gitSummaryInFlight = run;
+    return run;
   }
 
   async refreshGit(): Promise<void> {
-    try {
-      const sum = await api.gitSummary();
-      this.gitSummary = sum;
-      if (sum.isRepo) {
-        const [branches, commits, remote] = await Promise.all([
-          api.gitBranches().catch(() => []),
-          api.gitRecentCommits(12).catch(() => []),
-          api.getReviewRemote(),
-        ]);
-        this.gitBranches = branches;
-        this.gitCommits = commits;
-        this.reviewRemote = remote;
-      } else {
-        this.gitBranches = [];
-        this.gitCommits = [];
-        this.reviewRemote = null;
-      }
-    } catch {
-      // Non-fatal
+    if (this.gitFullInFlight) {
+      this.gitFullQueued = true;
+      return this.gitFullInFlight;
     }
+    const run = (async () => {
+      try {
+        do {
+          this.gitFullQueued = false;
+          const sum = await api.gitSummary();
+          this.gitSummary = sum;
+          if (sum.isRepo) {
+            const [branches, commits, remote] = await Promise.all([
+              api.gitBranches().catch(() => []),
+              api.gitRecentCommits(12).catch(() => []),
+              api.getReviewRemote(),
+            ]);
+            this.gitBranches = branches;
+            this.gitCommits = commits;
+            this.reviewRemote = remote;
+          } else {
+            this.gitBranches = [];
+            this.gitCommits = [];
+            this.reviewRemote = null;
+          }
+        } while (this.gitFullQueued);
+      } catch {
+        // Non-fatal
+      } finally {
+        this.gitFullInFlight = null;
+      }
+    })();
+    this.gitFullInFlight = run;
+    return run;
   }
 
   async openDiff(path: string, staged: boolean): Promise<void> {
@@ -622,10 +733,12 @@ export class WorkspaceStore {
 
   async discardFile(path: string): Promise<void> {
     try {
+      const entry = this.gitSummary.files.find((f) => f.path === path);
       await api.gitDiscardFile(path);
       await this.refreshGitSummaryOnly();
-      if (this.tabs.some((t) => t.path === path)) {
-        await this.reloadTabFromDisk(path);
+      const wsPath = entry?.workspacePath || path;
+      if (this.tabs.some((t) => t.path === wsPath)) {
+        await this.reloadTabFromDisk(wsPath);
       }
       if (this.activeDiff && this.activeDiff.path === path) {
         this.activeDiff = null;
@@ -862,6 +975,24 @@ export class WorkspaceStore {
     const res = await api.downloadVerifiedUpdate(manifestUrl);
     this.notify(`Verified update v${res.version} saved to ${res.filePath}`, 4500);
     return res;
+  }
+
+  async launchVerifiedUpdate(filePath: string): Promise<void> {
+    await api.launchVerifiedUpdate(filePath);
+    this.notify('Opened verified update package', 2800);
+  }
+
+  async openExternalURL(url: string): Promise<void> {
+    try {
+      await api.openExternalURL(url);
+    } catch (err) {
+      this.notify(`Cannot open link: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  resolveWorkspacePathForGitFile(repoPath: string): string {
+    const entry = this.gitSummary.files.find((f) => f.path === repoPath);
+    return entry?.workspacePath || repoPath;
   }
 
   closePalette(): void {

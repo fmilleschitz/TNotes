@@ -229,7 +229,7 @@
       {#if filteredSnippets.length === 0}
         <div class="empty">No snippets match your filter.</div>
       {:else}
-        {#each filteredSnippets as item (item.filePath || `${item.scope}-${item.id}`)}
+        {#each filteredSnippets as item (`${item.scope}:${item.language}:${item.trigger}:${item.id}`)}
           <div class="card">
             <div class="card-top">
               <span class="trigger">{item.trigger}</span>
@@ -260,7 +260,11 @@
               <button
                 type="button"
                 class="mini-btn danger"
-                onclick={() => void onDeleteSnippet(item.filePath || item.id)}
+                onclick={() => {
+                  if (window.confirm(`Delete snippet "${item.title}" (${item.trigger})?`)) {
+                    void onDeleteSnippet(item.id);
+                  }
+                }}
               >
                 Delete
               </button>

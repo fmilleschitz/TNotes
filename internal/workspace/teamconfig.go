@@ -228,12 +228,28 @@ func LoadTemplateCSS(workspaceRoot string, templateFile string) (string, error) 
 	if err != nil {
 		return "", err
 	}
+	evalBase := absBase
+	if resolved, rErr := filepath.EvalSymlinks(absBase); rErr == nil {
+		evalBase = resolved
+	}
+
 	target := filepath.Join(absBase, filepath.Clean(filepath.FromSlash(templateFile)))
 	rel, err := filepath.Rel(absBase, target)
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return "", fmt.Errorf("template %q escapes .doceditor/templates", templateFile)
 	}
-	raw, err := os.ReadFile(target)
+	resolvedTarget, err := filepath.EvalSymlinks(target)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return "", nil
+		}
+		return "", fmt.Errorf("resolve template %q: %w", templateFile, err)
+	}
+	evalRel, err := filepath.Rel(evalBase, resolvedTarget)
+	if err != nil || evalRel == ".." || strings.HasPrefix(evalRel, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("template symlink %q escapes .doceditor/templates", templateFile)
+	}
+	raw, err := os.ReadFile(resolvedTarget)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return "", nil

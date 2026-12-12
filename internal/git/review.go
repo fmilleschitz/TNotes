@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -20,18 +21,22 @@ import (
 const (
 	ProviderGitHub = "github"
 	ProviderGitLab = "gitlab"
+
+	maxReviewPages = 3
 )
 
 // RemoteInfo describes the parsed GitHub or GitLab hosting target for a Git remote URL.
 type RemoteInfo struct {
-	Provider    string `json:"provider"` // "github" or "gitlab"
-	Host        string `json:"host"`
-	APIBaseURL  string `json:"apiBaseUrl"`
-	Owner       string `json:"owner"`
-	Repo        string `json:"repo"`
-	ProjectPath string `json:"projectPath"` // e.g. "owner/repo" or "group/sub/repo"
-	WebURL      string `json:"webUrl"`
-	HasToken    bool   `json:"hasToken"`
+	Provider          string `json:"provider"` // "github" or "gitlab"
+	Host              string `json:"host"`
+	APIHost           string `json:"apiHost"` // actual host of APIBaseURL used for token scoping
+	APIBaseURL        string `json:"apiBaseUrl"`
+	Owner             string `json:"owner"`
+	Repo              string `json:"repo"`
+	ProjectPath       string `json:"projectPath"` // e.g. "owner/repo" or "group/sub/repo"
+	WebURL            string `json:"webUrl"`
+	HasToken          bool   `json:"hasToken"`
+	CrossHostOverride bool   `json:"crossHostOverride,omitempty"`
 }
 
 // PullRequest represents a GitHub Pull Request or GitLab Merge Request.
@@ -94,11 +99,20 @@ func NewTokenStore(filePath string) *TokenStore {
 	return ts
 }
 
-// Get returns a saved token for host, falling back to standard GITHUB_TOKEN/GITLAB_TOKEN env vars.
-func (s *TokenStore) Get(host string, provider string) string {
-	host = strings.ToLower(strings.TrimSpace(host))
+// Get returns a saved token strictly scoped to targetHost (the actual API destination host).
+// Environment variable fallbacks (GITHUB_TOKEN / GH_TOKEN / GITLAB_TOKEN) are strictly
+// restricted to official github.com / api.github.com and gitlab.com hosts to prevent exfiltration.
+func (s *TokenStore) Get(targetHost string, provider string) string {
+	targetHost = strings.ToLower(strings.TrimSpace(targetHost))
+	if targetHost == "" {
+		return ""
+	}
 	s.mu.RLock()
-	tok := s.tokens[host]
+	tok := s.tokens[targetHost]
+	// For official GitHub API, allow lookup under "github.com" as well as "api.github.com".
+	if tok == "" && targetHost == "api.github.com" {
+		tok = s.tokens["github.com"]
+	}
 	s.mu.RUnlock()
 	if tok != "" {
 		return tok
@@ -106,15 +120,19 @@ func (s *TokenStore) Get(host string, provider string) string {
 
 	switch provider {
 	case ProviderGitHub:
-		if v := strings.TrimSpace(os.Getenv("GITHUB_TOKEN")); v != "" {
-			return v
-		}
-		if v := strings.TrimSpace(os.Getenv("GH_TOKEN")); v != "" {
-			return v
+		if targetHost == "github.com" || targetHost == "api.github.com" {
+			if v := strings.TrimSpace(os.Getenv("GITHUB_TOKEN")); v != "" {
+				return v
+			}
+			if v := strings.TrimSpace(os.Getenv("GH_TOKEN")); v != "" {
+				return v
+			}
 		}
 	case ProviderGitLab:
-		if v := strings.TrimSpace(os.Getenv("GITLAB_TOKEN")); v != "" {
-			return v
+		if targetHost == "gitlab.com" {
+			if v := strings.TrimSpace(os.Getenv("GITLAB_TOKEN")); v != "" {
+				return v
+			}
 		}
 	}
 	return ""
@@ -150,6 +168,8 @@ func (s *TokenStore) Set(host string, token string) error {
 
 // ParseRemoteURL parses HTTPS or SSH Git remote URLs into a structured GitHub or GitLab RemoteInfo.
 // Optional providerOverride ("github"|"gitlab") and apiBaseOverride support self-hosted instances.
+// apiBaseOverride must use https:// (except loopback for local tests); APIHost records the actual
+// destination host so tokens stored for one host are never exfiltrated to another host.
 func ParseRemoteURL(rawURL string, providerOverride string, apiBaseOverride string) (RemoteInfo, error) {
 	rawURL = strings.TrimSpace(rawURL)
 	if rawURL == "" {
@@ -211,14 +231,28 @@ func ParseRemoteURL(rawURL string, providerOverride string, apiBaseOverride stri
 		}
 	}
 
+	parsedAPI, err := url.Parse(apiBase)
+	if err != nil || parsedAPI.Hostname() == "" {
+		return RemoteInfo{}, fmt.Errorf("invalid review API base URL %q", apiBase)
+	}
+	apiHost := strings.ToLower(parsedAPI.Hostname())
+	isLoopback := apiHost == "127.0.0.1" || apiHost == "localhost" || apiHost == "::1"
+	if parsedAPI.Scheme != "https" && (parsedAPI.Scheme != "http" || !isLoopback) {
+		return RemoteInfo{}, fmt.Errorf("review API base URL must use https:// (got %q)", apiBase)
+	}
+
+	sameOrigin := apiHost == host || (host == "github.com" && apiHost == "api.github.com")
+
 	return RemoteInfo{
-		Provider:    provider,
-		Host:        host,
-		APIBaseURL:  apiBase,
-		Owner:       owner,
-		Repo:        repo,
-		ProjectPath: pathPart,
-		WebURL:      fmt.Sprintf("https://%s/%s", host, pathPart),
+		Provider:          provider,
+		Host:              host,
+		APIHost:           apiHost,
+		APIBaseURL:        apiBase,
+		Owner:             owner,
+		Repo:              repo,
+		ProjectPath:       pathPart,
+		WebURL:            fmt.Sprintf("https://%s/%s", host, pathPart),
+		CrossHostOverride: !sameOrigin,
 	}, nil
 }
 
@@ -253,7 +287,7 @@ func (c *ReviewClient) ListPullRequests(ctx context.Context, remote RemoteInfo, 
 // CreatePullRequest opens a new Pull Request (GitHub) or Merge Request (GitLab).
 func (c *ReviewClient) CreatePullRequest(ctx context.Context, remote RemoteInfo, token string, req CreatePRRequest) (PullRequest, error) {
 	if strings.TrimSpace(token) == "" {
-		return PullRequest{}, fmt.Errorf("an API token is required to create a PR/MR on %s", remote.Host)
+		return PullRequest{}, fmt.Errorf("an API token is required to create a PR/MR on %s", remote.APIHost)
 	}
 	if strings.TrimSpace(req.Title) == "" {
 		return PullRequest{}, errors.New("pull/merge request title is required")
@@ -271,7 +305,7 @@ func (c *ReviewClient) CreatePullRequest(ctx context.Context, remote RemoteInfo,
 	}
 }
 
-// ListReviewComments returns all inline file/line review comments for a PR or MR.
+// ListReviewComments returns all inline file/line review comments for a PR or MR (paginated).
 func (c *ReviewClient) ListReviewComments(ctx context.Context, remote RemoteInfo, token string, prNumber int) ([]ReviewComment, error) {
 	if prNumber <= 0 {
 		return nil, errors.New("valid PR/MR number is required")
@@ -297,7 +331,7 @@ func (c *ReviewClient) AddReviewComment(
 	body string,
 ) (ReviewComment, error) {
 	if strings.TrimSpace(token) == "" {
-		return ReviewComment{}, fmt.Errorf("an API token is required to post review comments on %s", remote.Host)
+		return ReviewComment{}, fmt.Errorf("an API token is required to post review comments on %s", remote.APIHost)
 	}
 	filePath = filepath.ToSlash(strings.TrimSpace(filePath))
 	body = strings.TrimSpace(body)
@@ -367,9 +401,9 @@ type ghReviewComment struct {
 }
 
 func (c *ReviewClient) listGitHubPRs(ctx context.Context, remote RemoteInfo, token string, state string) ([]PullRequest, error) {
-	endpoint := fmt.Sprintf("%s/repos/%s/%s/pulls?state=%s&per_page=30", remote.APIBaseURL, remote.Owner, remote.Repo, url.QueryEscape(state))
+	endpoint := fmt.Sprintf("%s/repos/%s/%s/pulls?state=%s&per_page=50", remote.APIBaseURL, remote.Owner, remote.Repo, url.QueryEscape(state))
 	var raw []ghPR
-	if err := c.doJSON(ctx, http.MethodGet, endpoint, ProviderGitHub, token, nil, &raw); err != nil {
+	if _, err := c.doJSON(ctx, http.MethodGet, endpoint, ProviderGitHub, token, nil, &raw); err != nil {
 		return nil, err
 	}
 	out := make([]PullRequest, 0, len(raw))
@@ -389,7 +423,7 @@ func (c *ReviewClient) createGitHubPR(ctx context.Context, remote RemoteInfo, to
 		"draft": req.Draft,
 	}
 	var created ghPR
-	if err := c.doJSON(ctx, http.MethodPost, endpoint, ProviderGitHub, token, payload, &created); err != nil {
+	if _, err := c.doJSON(ctx, http.MethodPost, endpoint, ProviderGitHub, token, payload, &created); err != nil {
 		return PullRequest{}, err
 	}
 	return created.toModel(), nil
@@ -397,35 +431,44 @@ func (c *ReviewClient) createGitHubPR(ctx context.Context, remote RemoteInfo, to
 
 func (c *ReviewClient) listGitHubComments(ctx context.Context, remote RemoteInfo, token string, prNumber int) ([]ReviewComment, error) {
 	endpoint := fmt.Sprintf("%s/repos/%s/%s/pulls/%d/comments?per_page=100", remote.APIBaseURL, remote.Owner, remote.Repo, prNumber)
-	var raw []ghReviewComment
-	if err := c.doJSON(ctx, http.MethodGet, endpoint, ProviderGitHub, token, nil, &raw); err != nil {
-		return nil, err
-	}
-	out := make([]ReviewComment, 0, len(raw))
-	for _, item := range raw {
-		line := 0
-		if item.Line != nil && *item.Line > 0 {
-			line = *item.Line
-		} else if item.OriginalLine != nil && *item.OriginalLine > 0 {
-			line = *item.OriginalLine
+	out := make([]ReviewComment, 0)
+
+	for page := 0; page < maxReviewPages && endpoint != ""; page++ {
+		var raw []ghReviewComment
+		hdr, err := c.doJSON(ctx, http.MethodGet, endpoint, ProviderGitHub, token, nil, &raw)
+		if err != nil {
+			return nil, err
 		}
-		if line <= 0 || item.Path == "" {
-			continue
+		for _, item := range raw {
+			line := 0
+			if item.Line != nil && *item.Line > 0 {
+				line = *item.Line
+			} else if item.OriginalLine != nil && *item.OriginalLine > 0 {
+				line = *item.OriginalLine
+			}
+			if line <= 0 || item.Path == "" {
+				continue
+			}
+			side := item.Side
+			if side == "" {
+				side = "RIGHT"
+			}
+			out = append(out, ReviewComment{
+				ID:        fmt.Sprintf("%d", item.ID),
+				Path:      filepath.ToSlash(item.Path),
+				Line:      line,
+				Side:      side,
+				Author:    item.User.Login,
+				Body:      item.Body,
+				CreatedAt: item.CreatedAt,
+				URL:       item.HTMLURL,
+			})
 		}
-		side := item.Side
-		if side == "" {
-			side = "RIGHT"
+		nextURL := parseNextLink(hdr.Get("Link"))
+		if nextURL != "" && !sameHost(nextURL, remote.APIBaseURL) {
+			break
 		}
-		out = append(out, ReviewComment{
-			ID:        fmt.Sprintf("%d", item.ID),
-			Path:      filepath.ToSlash(item.Path),
-			Line:      line,
-			Side:      side,
-			Author:    item.User.Login,
-			Body:      item.Body,
-			CreatedAt: item.CreatedAt,
-			URL:       item.HTMLURL,
-		})
+		endpoint = nextURL
 	}
 	sortComments(out)
 	return out, nil
@@ -442,7 +485,7 @@ func (c *ReviewClient) addGitHubComment(
 ) (ReviewComment, error) {
 	prEndpoint := fmt.Sprintf("%s/repos/%s/%s/pulls/%d", remote.APIBaseURL, remote.Owner, remote.Repo, prNumber)
 	var pr ghPR
-	if err := c.doJSON(ctx, http.MethodGet, prEndpoint, ProviderGitHub, token, nil, &pr); err != nil {
+	if _, err := c.doJSON(ctx, http.MethodGet, prEndpoint, ProviderGitHub, token, nil, &pr); err != nil {
 		return ReviewComment{}, err
 	}
 
@@ -455,7 +498,7 @@ func (c *ReviewClient) addGitHubComment(
 		"side":      "RIGHT",
 	}
 	var created ghReviewComment
-	if err := c.doJSON(ctx, http.MethodPost, endpoint, ProviderGitHub, token, payload, &created); err != nil {
+	if _, err := c.doJSON(ctx, http.MethodPost, endpoint, ProviderGitHub, token, payload, &created); err != nil {
 		return ReviewComment{}, err
 	}
 	return ReviewComment{
@@ -538,9 +581,9 @@ func (c *ReviewClient) listGitLabMRs(ctx context.Context, remote RemoteInfo, tok
 		glState = "opened"
 	}
 	project := url.PathEscape(remote.ProjectPath)
-	endpoint := fmt.Sprintf("%s/projects/%s/merge_requests?state=%s&per_page=30", remote.APIBaseURL, project, url.QueryEscape(glState))
+	endpoint := fmt.Sprintf("%s/projects/%s/merge_requests?state=%s&per_page=50", remote.APIBaseURL, project, url.QueryEscape(glState))
 	var raw []glMR
-	if err := c.doJSON(ctx, http.MethodGet, endpoint, ProviderGitLab, token, nil, &raw); err != nil {
+	if _, err := c.doJSON(ctx, http.MethodGet, endpoint, ProviderGitLab, token, nil, &raw); err != nil {
 		return nil, err
 	}
 	out := make([]PullRequest, 0, len(raw))
@@ -564,7 +607,7 @@ func (c *ReviewClient) createGitLabMR(ctx context.Context, remote RemoteInfo, to
 		"target_branch": req.TargetBranch,
 	}
 	var created glMR
-	if err := c.doJSON(ctx, http.MethodPost, endpoint, ProviderGitLab, token, payload, &created); err != nil {
+	if _, err := c.doJSON(ctx, http.MethodPost, endpoint, ProviderGitLab, token, payload, &created); err != nil {
 		return PullRequest{}, err
 	}
 	return created.toModel(), nil
@@ -572,44 +615,50 @@ func (c *ReviewClient) createGitLabMR(ctx context.Context, remote RemoteInfo, to
 
 func (c *ReviewClient) listGitLabComments(ctx context.Context, remote RemoteInfo, token string, mrIID int) ([]ReviewComment, error) {
 	project := url.PathEscape(remote.ProjectPath)
-	endpoint := fmt.Sprintf("%s/projects/%s/merge_requests/%d/discussions?per_page=100", remote.APIBaseURL, project, mrIID)
-	var discussions []glDiscussion
-	if err := c.doJSON(ctx, http.MethodGet, endpoint, ProviderGitLab, token, nil, &discussions); err != nil {
-		return nil, err
-	}
-
 	out := make([]ReviewComment, 0)
-	for _, disc := range discussions {
-		for _, note := range disc.Notes {
-			if note.System || note.Position == nil {
-				continue
-			}
-			path := note.Position.NewPath
-			side := "RIGHT"
-			line := 0
-			if note.Position.NewLine != nil && *note.Position.NewLine > 0 {
-				line = *note.Position.NewLine
-			} else if note.Position.OldLine != nil && *note.Position.OldLine > 0 {
-				line = *note.Position.OldLine
-				side = "LEFT"
-				if path == "" {
-					path = note.Position.OldPath
+
+	for page := 1; page <= maxReviewPages; page++ {
+		endpoint := fmt.Sprintf("%s/projects/%s/merge_requests/%d/discussions?per_page=100&page=%d", remote.APIBaseURL, project, mrIID, page)
+		var discussions []glDiscussion
+		hdr, err := c.doJSON(ctx, http.MethodGet, endpoint, ProviderGitLab, token, nil, &discussions)
+		if err != nil {
+			return nil, err
+		}
+		for _, disc := range discussions {
+			for _, note := range disc.Notes {
+				if note.System || note.Position == nil {
+					continue
 				}
+				path := note.Position.NewPath
+				side := "RIGHT"
+				line := 0
+				if note.Position.NewLine != nil && *note.Position.NewLine > 0 {
+					line = *note.Position.NewLine
+				} else if note.Position.OldLine != nil && *note.Position.OldLine > 0 {
+					line = *note.Position.OldLine
+					side = "LEFT"
+					if path == "" {
+						path = note.Position.OldPath
+					}
+				}
+				if path == "" || line <= 0 {
+					continue
+				}
+				out = append(out, ReviewComment{
+					ID:           fmt.Sprintf("%d", note.ID),
+					Path:         filepath.ToSlash(path),
+					Line:         line,
+					Side:         side,
+					Author:       note.Author.Username,
+					Body:         note.Body,
+					CreatedAt:    note.CreatedAt,
+					Resolved:     note.Resolved,
+					DiscussionID: disc.ID,
+				})
 			}
-			if path == "" || line <= 0 {
-				continue
-			}
-			out = append(out, ReviewComment{
-				ID:           fmt.Sprintf("%d", note.ID),
-				Path:         filepath.ToSlash(path),
-				Line:         line,
-				Side:         side,
-				Author:       note.Author.Username,
-				Body:         note.Body,
-				CreatedAt:    note.CreatedAt,
-				Resolved:     note.Resolved,
-				DiscussionID: disc.ID,
-			})
+		}
+		if strings.TrimSpace(hdr.Get("X-Next-Page")) == "" {
+			break
 		}
 	}
 	sortComments(out)
@@ -628,14 +677,16 @@ func (c *ReviewClient) addGitLabComment(
 	project := url.PathEscape(remote.ProjectPath)
 	mrEndpoint := fmt.Sprintf("%s/projects/%s/merge_requests/%d", remote.APIBaseURL, project, mrIID)
 	var mr glMR
-	if err := c.doJSON(ctx, http.MethodGet, mrEndpoint, ProviderGitLab, token, nil, &mr); err != nil {
+	if _, err := c.doJSON(ctx, http.MethodGet, mrEndpoint, ProviderGitLab, token, nil, &mr); err != nil {
 		return ReviewComment{}, err
+	}
+	if mr.DiffRefs.BaseSHA == "" || mr.DiffRefs.HeadSHA == "" {
+		return ReviewComment{}, errors.New("GitLab merge request diff refs are not yet populated; retry after commits are indexed")
 	}
 
 	endpoint := fmt.Sprintf("%s/projects/%s/merge_requests/%d/discussions", remote.APIBaseURL, project, mrIID)
-	payload := map[string]any{
-		"body": body,
-		"position": map[string]any{
+	postWithPosition := func(includeOldLine bool) (glDiscussion, error) {
+		pos := map[string]any{
 			"position_type": "text",
 			"base_sha":      mr.DiffRefs.BaseSHA,
 			"start_sha":     mr.DiffRefs.StartSHA,
@@ -643,10 +694,24 @@ func (c *ReviewClient) addGitLabComment(
 			"new_path":      filePath,
 			"old_path":      filePath,
 			"new_line":      line,
-		},
+		}
+		if includeOldLine {
+			pos["old_line"] = line
+		}
+		var created glDiscussion
+		_, err := c.doJSON(ctx, http.MethodPost, endpoint, ProviderGitLab, token, map[string]any{
+			"body":     body,
+			"position": pos,
+		}, &created)
+		return created, err
 	}
-	var created glDiscussion
-	if err := c.doJSON(ctx, http.MethodPost, endpoint, ProviderGitLab, token, payload, &created); err != nil {
+
+	// First try as an added line (new_line only); if GitLab rejects a context line with 400, retry with old_line too.
+	created, err := postWithPosition(false)
+	if err != nil && strings.Contains(err.Error(), "(400)") {
+		created, err = postWithPosition(true)
+	}
+	if err != nil {
 		return ReviewComment{}, err
 	}
 
@@ -674,19 +739,19 @@ func (c *ReviewClient) doJSON(
 	token string,
 	payload any,
 	out any,
-) error {
+) (http.Header, error) {
 	var bodyReader io.Reader
 	if payload != nil {
 		encoded, err := json.Marshal(payload)
 		if err != nil {
-			return fmt.Errorf("marshal request: %w", err)
+			return nil, fmt.Errorf("marshal request: %w", err)
 		}
 		bodyReader = bytes.NewReader(encoded)
 	}
 
 	req, err := http.NewRequestWithContext(ctx, method, endpoint, bodyReader)
 	if err != nil {
-		return fmt.Errorf("create http request: %w", err)
+		return nil, fmt.Errorf("create http request: %w", err)
 	}
 	req.Header.Set("User-Agent", "TNotes-Desktop")
 	req.Header.Set("Accept", "application/json")
@@ -704,23 +769,39 @@ func (c *ReviewClient) doJSON(
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return fmt.Errorf("API request failed: %w", err)
+		return nil, fmt.Errorf("API request failed: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	respBytes, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if err != nil {
-		return fmt.Errorf("read API response: %w", err)
+		return nil, fmt.Errorf("read API response: %w", err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("%s API error (%d): %s", provider, resp.StatusCode, strings.TrimSpace(string(respBytes)))
+		return resp.Header, fmt.Errorf("%s API error (%d): %s", provider, resp.StatusCode, strings.TrimSpace(string(respBytes)))
 	}
 	if out != nil && len(respBytes) > 0 {
 		if err := json.Unmarshal(respBytes, out); err != nil {
-			return fmt.Errorf("decode API response: %w", err)
+			return resp.Header, fmt.Errorf("decode API response: %w", err)
 		}
 	}
-	return nil
+	return resp.Header, nil
+}
+
+var nextLinkRe = regexp.MustCompile(`<([^>]+)>;\s*rel="next"`)
+
+func parseNextLink(linkHeader string) string {
+	m := nextLinkRe.FindStringSubmatch(linkHeader)
+	if len(m) >= 2 {
+		return m[1]
+	}
+	return ""
+}
+
+func sameHost(a, b string) bool {
+	ua, errA := url.Parse(a)
+	ub, errB := url.Parse(b)
+	return errA == nil && errB == nil && strings.EqualFold(ua.Hostname(), ub.Hostname())
 }
 
 func sortComments(comments []ReviewComment) {

@@ -109,29 +109,53 @@ class ReviewThreadWidget extends WidgetType {
   }
 }
 
-function groupByLine(comments: ReviewComment[]): Map<number, ReviewComment[]> {
+interface AnchoredComment {
+  comment: ReviewComment;
+  pos: number;
+}
+
+function groupByCurrentLine(
+  doc: EditorView['state']['doc'],
+  anchored: AnchoredComment[]
+): Map<number, ReviewComment[]> {
   const map = new Map<number, ReviewComment[]>();
-  for (const c of comments) {
-    if (!Number.isFinite(c.line) || c.line < 1) continue;
-    const list = map.get(c.line);
+  for (const item of anchored) {
+    if (doc.lines === 0) continue;
+    const clampedPos = Math.max(0, Math.min(doc.length, item.pos));
+    const lineNo = doc.lineAt(clampedPos).number;
+    const list = map.get(lineNo);
     if (list) {
-      list.push(c);
+      list.push(item.comment);
     } else {
-      map.set(c.line, [c]);
+      map.set(lineNo, [item.comment]);
     }
   }
   return map;
 }
 
-const reviewCommentsStateField = StateField.define<ReviewComment[]>({
+const reviewCommentsStateField = StateField.define<AnchoredComment[]>({
   create() {
     return [];
   },
   update(value, tr) {
+    // Replace anchored comments when new PR/MR comments are loaded.
     for (const effect of tr.effects) {
       if (effect.is(setReviewCommentsEffect)) {
-        return effect.value;
+        const doc = tr.state.doc;
+        const out: AnchoredComment[] = [];
+        for (const c of effect.value) {
+          if (!Number.isFinite(c.line) || c.line < 1 || c.line > doc.lines) continue;
+          out.push({ comment: c, pos: doc.line(c.line).from });
+        }
+        return out;
       }
+    }
+    // Map anchor positions through document edits so inline threads track edited lines (BUG-12.8).
+    if (tr.docChanged && value.length > 0) {
+      return value.map((item) => ({
+        comment: item.comment,
+        pos: tr.changes.mapPos(item.pos, 1),
+      }));
     }
     return value;
   },
@@ -150,10 +174,10 @@ const reviewDecorationsField = StateField.define<DecorationSet>({
     }
     if (!changed) return decos;
 
-    const comments = tr.state.field(reviewCommentsStateField);
-    if (comments.length === 0) return Decoration.none;
+    const anchored = tr.state.field(reviewCommentsStateField);
+    if (anchored.length === 0) return Decoration.none;
 
-    const grouped = groupByLine(comments);
+    const grouped = groupByCurrentLine(tr.state.doc, anchored);
     const sortedLines = Array.from(grouped.keys()).sort((a, b) => a - b);
     const builder = new RangeSetBuilder<Decoration>();
 
@@ -181,11 +205,11 @@ const reviewDecorationsField = StateField.define<DecorationSet>({
 const reviewGutterExtension = gutter({
   class: 'cm-review-gutter',
   markers(view) {
-    const comments = view.state.field(reviewCommentsStateField, false);
+    const anchored = view.state.field(reviewCommentsStateField, false);
     const builder = new RangeSetBuilder<GutterMarker>();
-    if (!comments || comments.length === 0) return builder.finish();
+    if (!anchored || anchored.length === 0) return builder.finish();
 
-    const grouped = groupByLine(comments);
+    const grouped = groupByCurrentLine(view.state.doc, anchored);
     const sortedLines = Array.from(grouped.keys()).sort((a, b) => a - b);
     for (const lineNo of sortedLines) {
       if (lineNo < 1 || lineNo > view.state.doc.lines) continue;

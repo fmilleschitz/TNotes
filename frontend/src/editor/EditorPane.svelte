@@ -6,6 +6,9 @@
     computeCursorMetrics,
     createEditorState,
     getTopVisibleLine,
+    languageCompartment,
+    loadLanguageForFile,
+    reconfigureFormattingEffects,
     scrollToFractionalLine,
   } from './cmSetup';
   import type { CursorMetrics, FormattingRules, ReviewComment, Snippet } from '../lib/types';
@@ -13,6 +16,7 @@
   import { updateReviewComments } from './reviewComments';
 
   interface Props {
+    workspaceRoot: string;
     filePath: string;
     content: string;
     revision: number;
@@ -26,6 +30,7 @@
   }
 
   let {
+    workspaceRoot,
     filePath,
     content,
     revision,
@@ -38,20 +43,59 @@
     onUserScroll,
   }: Props = $props();
 
+  const MAX_CACHED_TABS = 25;
+
   let hostEl: HTMLDivElement | undefined = $state();
   let view: EditorView | null = null;
+  let currentKey = '';
   let currentPath = '';
   let lastRevision = -1;
   let suppressScrollUntil = 0;
+  let scrollRafId: number | null = null;
 
-  // Cache EditorState per tab path to retain undo/redo history and cursor selections across tab switches.
+  // Bounded LRU EditorState cache keyed by `${workspaceRoot}::${path}` (OPT-03).
   const stateCache = new Map<string, EditorState>();
+
+  function cacheKey(wsRoot: string, path: string): string {
+    return `${wsRoot}::${path}`;
+  }
+
+  function putCache(key: string, state: EditorState): void {
+    if (stateCache.has(key)) {
+      stateCache.delete(key);
+    }
+    stateCache.set(key, state);
+    while (stateCache.size > MAX_CACHED_TABS) {
+      const oldestKey = stateCache.keys().next().value;
+      if (oldestKey === undefined || oldestKey === currentKey) break;
+      stateCache.delete(oldestKey);
+    }
+  }
+
+  function ensureLazyLanguageLoaded(path: string, key: string): void {
+    void loadLanguageForFile(path).then((langExt) => {
+      if (!langExt) return;
+      if (view && currentKey === key) {
+        view.dispatch({ effects: languageCompartment.reconfigure(langExt) });
+      } else {
+        const cached = stateCache.get(key);
+        if (cached) {
+          stateCache.set(key, cached.update({ effects: languageCompartment.reconfigure(langExt) }).state);
+        }
+      }
+    });
+  }
 
   function handleScroll() {
     if (!view) return;
     if (performance.now() < suppressScrollUntil) return;
-    const topLine = getTopVisibleLine(view);
-    onUserScroll(topLine, view.state.doc.lines);
+    if (scrollRafId !== null) return;
+    scrollRafId = requestAnimationFrame(() => {
+      scrollRafId = null;
+      if (!view || performance.now() < suppressScrollUntil) return;
+      const topLine = getTopVisibleLine(view);
+      onUserScroll(topLine, view.state.doc.lines);
+    });
   }
 
   function makeState(doc: string, path: string): EditorState {
@@ -66,10 +110,12 @@
 
   onMount(() => {
     if (!hostEl) return;
+    const key = cacheKey(workspaceRoot, filePath);
     const initialState = makeState(content, filePath);
-    stateCache.set(filePath, initialState);
+    currentKey = key;
     currentPath = filePath;
     lastRevision = revision;
+    putCache(key, initialState);
 
     view = new EditorView({
       state: initialState,
@@ -78,31 +124,39 @@
     view.scrollDOM.addEventListener('scroll', handleScroll, { passive: true });
     updateReviewComments(view, reviewComments);
     onCursorChange(computeCursorMetrics(initialState));
+    ensureLazyLanguageLoaded(filePath, key);
   });
 
   $effect(() => {
+    const ws = workspaceRoot;
     const targetPath = filePath;
     const targetContent = content;
     const targetRevision = revision;
+    const targetKey = cacheKey(ws, targetPath);
 
     if (!view) return;
 
-    // Tab switched -> preserve previous tab's EditorState and restore/create target state.
-    if (targetPath !== currentPath) {
-      if (currentPath) {
-        stateCache.set(currentPath, view.state);
+    // Tab or workspace switched -> preserve previous tab's EditorState and restore/create target state.
+    if (targetKey !== currentKey) {
+      if (currentKey) {
+        putCache(currentKey, view.state);
       }
 
-      let nextState = stateCache.get(targetPath);
+      let nextState = stateCache.get(targetKey);
       if (!nextState || nextState.doc.toString() !== targetContent) {
         nextState = makeState(targetContent, targetPath);
-        stateCache.set(targetPath, nextState);
+      } else {
+        // Ensure restored state picks up latest team formatting rules.
+        nextState = nextState.update({ effects: reconfigureFormattingEffects(formatting) }).state;
       }
 
-      view.setState(nextState);
+      currentKey = targetKey;
       currentPath = targetPath;
       lastRevision = targetRevision;
+      putCache(targetKey, nextState);
+      view.setState(nextState);
       onCursorChange(computeCursorMetrics(nextState));
+      ensureLazyLanguageLoaded(targetPath, targetKey);
       view.focus();
       return;
     }
@@ -114,6 +168,26 @@
         view.dispatch({
           changes: { from: 0, to: view.state.doc.length, insert: targetContent },
         });
+      }
+    }
+  });
+
+  // Live-apply `.doceditor/config.yaml` formatting rules via Compartments without resetting undo history (BUG-08).
+  $effect(() => {
+    const tabSize = formatting?.tabSize;
+    const insertSpaces = formatting?.insertSpaces;
+    const lineWrapping = formatting?.lineWrapping;
+    void tabSize;
+    void insertSpaces;
+    void lineWrapping;
+
+    const effects = reconfigureFormattingEffects(formatting);
+    if (view) {
+      view.dispatch({ effects });
+    }
+    for (const [k, st] of stateCache.entries()) {
+      if (k !== currentKey) {
+        stateCache.set(k, st.update({ effects }).state);
       }
     }
   });
@@ -145,7 +219,45 @@
   }
 
   export function dropCachedTab(path: string): void {
-    stateCache.delete(path);
+    stateCache.delete(cacheKey(workspaceRoot, path));
+    // Also purge any matching path prefix if a directory was deleted.
+    const prefix = cacheKey(workspaceRoot, `${path}/`);
+    for (const k of Array.from(stateCache.keys())) {
+      if (k.startsWith(prefix)) stateCache.delete(k);
+    }
+  }
+
+  export function renameCachedTab(oldPath: string, newPath: string): void {
+    const oldKey = cacheKey(workspaceRoot, oldPath);
+    const newKey = cacheKey(workspaceRoot, newPath);
+    const existing = stateCache.get(oldKey);
+    if (existing) {
+      stateCache.delete(oldKey);
+      stateCache.set(newKey, existing);
+    }
+    if (currentKey === oldKey) {
+      currentKey = newKey;
+      currentPath = newPath;
+    }
+    const oldPrefix = cacheKey(workspaceRoot, `${oldPath}/`);
+    const newPrefix = cacheKey(workspaceRoot, `${newPath}/`);
+    for (const [k, st] of Array.from(stateCache.entries())) {
+      if (k.startsWith(oldPrefix)) {
+        const mapped = newPrefix + k.slice(oldPrefix.length);
+        stateCache.delete(k);
+        stateCache.set(mapped, st);
+        if (currentKey === k) {
+          currentKey = mapped;
+          currentPath = newPath + currentPath.slice(oldPath.length);
+        }
+      }
+    }
+  }
+
+  export function clearWorkspaceCache(): void {
+    stateCache.clear();
+    currentKey = '';
+    currentPath = '';
   }
 
   export function focusEditor(): void {
@@ -168,6 +280,10 @@
   }
 
   onDestroy(() => {
+    if (scrollRafId !== null) {
+      cancelAnimationFrame(scrollRafId);
+      scrollRafId = null;
+    }
     if (view) {
       view.scrollDOM.removeEventListener('scroll', handleScroll);
       view.destroy();

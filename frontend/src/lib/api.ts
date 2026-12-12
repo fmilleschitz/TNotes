@@ -76,8 +76,33 @@ export async function readFile(relPath: string): Promise<FileContent> {
   };
 }
 
-export async function saveFile(relPath: string, content: string): Promise<void> {
-  await WailsApp.SaveFile(relPath, content);
+export async function saveFile(relPath: string, content: string): Promise<FileContent> {
+  const saved = await WailsApp.SaveFile(relPath, content);
+  return {
+    path: saved.path,
+    name: saved.name,
+    content: saved.content,
+    modifiedAt: saved.modifiedAt,
+  };
+}
+
+export async function getStartupWarnings(): Promise<string[]> {
+  if (!isWailsRuntime()) return [];
+  const warnings = await WailsApp.GetStartupWarnings();
+  return warnings ?? [];
+}
+
+export async function setHasDirtyTabs(dirty: boolean): Promise<void> {
+  if (!isWailsRuntime()) return;
+  await WailsApp.SetHasDirtyTabs(dirty);
+}
+
+export async function openExternalURL(url: string): Promise<void> {
+  if (!isWailsRuntime()) {
+    window.open(url, '_blank', 'noopener,noreferrer');
+    return;
+  }
+  await WailsApp.OpenExternalURL(url);
 }
 
 export async function createFile(relPath: string): Promise<FileNode> {
@@ -389,6 +414,16 @@ export async function checkForUpdates(manifestUrl: string): Promise<UpdateCheckR
 export async function downloadVerifiedUpdate(manifestUrl: string): Promise<UpdateDownloadResult> {
   const res = await WailsApp.DownloadVerifiedUpdate(manifestUrl);
   return res as UpdateDownloadResult;
+}
+
+export async function launchVerifiedUpdate(filePath: string): Promise<void> {
+  if (!isWailsRuntime()) return;
+  await WailsApp.LaunchVerifiedUpdate(filePath);
+}
+
+export async function hasLicenseFeature(feature: string): Promise<boolean> {
+  if (!isWailsRuntime()) return false;
+  return WailsApp.HasLicenseFeature(feature);
 }
 
 export function onWorkspaceTreeChanged(handler: () => void): () => void {

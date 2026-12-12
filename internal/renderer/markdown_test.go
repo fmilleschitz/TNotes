@@ -88,8 +88,32 @@ func TestMarkdownEngine_MathHandling(t *testing.T) {
 			wantContain: []string{`<div class="math-block" data-line="1">a^2 + b^2 = c^2</div>`, `<p data-line="2">Next line paragraph.</p>`},
 		},
 		{
-			name:        "escaped dollar sign does not open math",
-			input:       `Price is \$100 and \$200.`,
+			name:       "escaped dollar sign does not open math",
+			input:      `Price is \$100 and \$200.`,
+			wantAbsent: []string{`math-inline`},
+		},
+		{
+			name:        "inline double dollar followed by prose does not swallow document (BUG-04)",
+			input:       "$$x^2$$ followed by prose\n\nSecond paragraph.",
+			wantContain: []string{`<span class="math-inline" data-display="true">x^2</span>`, `followed by prose`, `<p data-line="3">Second paragraph.</p>`},
+			wantAbsent:  []string{`<div class="math-block"`},
+		},
+		{
+			name:        "two display math expressions on one line both render (BUG-04)",
+			input:       "$$a$$ and $$b$$",
+			wantContain: []string{`<span class="math-inline" data-display="true">a</span>`, `<span class="math-inline" data-display="true">b</span>`},
+			wantAbsent:  []string{`<div class="math-block"`},
+		},
+		{
+			name:        "4-space indented double dollar stays code block (BUG-04)",
+			input:       "    $$not math$$",
+			wantContain: []string{`<pre><code>$$not math$$`},
+			wantAbsent:  []string{`math-block`, `math-inline`},
+		},
+		{
+			name:        "unclosed dollar before code span does not swallow backticks (BUG-04)",
+			input:       "Use $foo and `bar $baz` here.",
+			wantContain: []string{`<code>bar $baz</code>`},
 			wantAbsent:  []string{`math-inline`},
 		},
 	}
@@ -144,5 +168,14 @@ func TestRegistry_DispatchAndToPDFStub(t *testing.T) {
 	err := reg.ExportPDF(context.Background(), "docs/guide.md", "# Hi", "/tmp/out.pdf")
 	if !errors.Is(err, ErrNotImplemented) {
 		t.Fatalf("expected ErrNotImplemented, got %v", err)
+	}
+
+	// BUG-11.3: Non-Markdown code files use CodeEngine with Chroma highlighting and data-line anchors.
+	codeHTML, err := reg.RenderHTML(context.Background(), "main.go", "package main\n\nfunc main() {}\n")
+	if err != nil {
+		t.Fatalf("CodeEngine RenderHTML failed: %v", err)
+	}
+	if !strings.Contains(codeHTML, `data-lang="go"`) || !strings.Contains(codeHTML, `data-line="1"`) {
+		t.Fatalf("expected highlighted Go code with data-line attributes, got:\n%s", codeHTML)
 	}
 }

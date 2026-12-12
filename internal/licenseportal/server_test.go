@@ -55,9 +55,10 @@ func TestLicensePortal_SeatQuotaAndOfflineEd25519Verification(t *testing.T) {
 		t.Fatalf("expected 401 without admin token, got %d", unauth.StatusCode)
 	}
 
-	// 2. Create organization with 2 seats
+	// 2. Create organization with 2 seats — caller-supplied unsafe ID must be ignored (SEC-05).
 	expiry := time.Now().UTC().AddDate(1, 0, 0).Truncate(time.Second)
 	createResp := doReq(http.MethodPost, "/api/orgs", map[string]any{
+		"id":        `evil"; filename="pwned`,
 		"name":      "Contoso Docs AG",
 		"domain":    "contoso.example",
 		"maxSeats":  2,
@@ -71,6 +72,9 @@ func TestLicensePortal_SeatQuotaAndOfflineEd25519Verification(t *testing.T) {
 	var org Organization
 	if err := json.NewDecoder(createResp.Body).Decode(&org); err != nil {
 		t.Fatal(err)
+	}
+	if org.ID == "" || org.ID == `evil"; filename="pwned` {
+		t.Fatalf("expected server-generated org ID, got %q", org.ID)
 	}
 
 	// 3. Assign 2 seats -> succeed; 3rd seat -> 409 Conflict (quota enforced!)

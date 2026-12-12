@@ -26,7 +26,8 @@
   let draggingSidebar = $state(false);
   let draggingSplit = $state(false);
 
-  let commands = $derived<CommandItem[]>([
+  let commands = $derived.by<CommandItem[]>(() => {
+    const base: CommandItem[] = [
     {
       id: 'file.save',
       category: 'File',
@@ -115,7 +116,7 @@
       id: 'workspace.open',
       category: 'Workspace',
       label: 'Open Workspace Folder...',
-      run: () => store.openWorkspaceDialog(),
+      run: () => handleOpenWorkspace(),
     },
     {
       id: 'workspace.refresh',
@@ -206,15 +207,43 @@
         if (store.activeTabPath) handleCloseTab(store.activeTabPath);
       },
     },
-  ]);
+    ];
+
+    // GAP-01.2: Keyboard-first Snippet insertion & Git Branch switching inside Command Palette.
+    for (const snip of store.snippets) {
+      base.push({
+        id: `snippet.${snip.scope}.${snip.language}.${snip.trigger}.${snip.id}`,
+        category: 'Snippet',
+        label: `Insert ${snip.trigger} — ${snip.title}`,
+        shortcut: snip.language || 'any',
+        run: () => handleInsertSnippet(snip),
+      });
+    }
+    if (store.gitSummary.isRepo) {
+      for (const b of store.gitBranches) {
+        if (!b.current) {
+          base.push({
+            id: `git.checkout.${b.name}`,
+            category: 'Branch',
+            label: `Checkout Branch: ${b.name}`,
+            run: () => store.checkoutBranch(b.name),
+          });
+        }
+      }
+    }
+
+    return base;
+  });
 
   let quickDocs = $derived.by(() => {
     const docs: FileNode[] = [];
     const walk = (nodes: FileNode[]) => {
       for (const n of nodes) {
-        if (!n.isDir && (n.extension === '.md' || n.extension === '.markdown')) {
+        if (docs.length >= 6) return;
+        if (n.isDir) {
+          if (n.children) walk(n.children);
+        } else if (n.extension === '.md' || n.extension === '.markdown') {
           docs.push(n);
-          if (docs.length >= 6) return;
         }
       }
     };
@@ -231,8 +260,34 @@
   });
 
   function handleCloseTab(path: string) {
+    const tab = store.tabs.find((t) => t.path === path);
+    if (tab?.dirty) {
+      const discard = window.confirm(`"${tab.name}" has unsaved changes. Close tab and discard edits?`);
+      if (!discard) return;
+    }
     editorPane?.dropCachedTab(path);
     store.closeTab(path);
+  }
+
+  async function handleOpenWorkspace() {
+    const switched = await store.openWorkspaceDialog();
+    if (switched) {
+      editorPane?.clearWorkspaceCache();
+    }
+  }
+
+  async function handleRenamePath(oldPath: string, newPath: string) {
+    const ok = await store.renamePath(oldPath, newPath);
+    if (ok) {
+      editorPane?.renameCachedTab(oldPath, newPath);
+    }
+  }
+
+  async function handleDeletePath(path: string, isDir: boolean) {
+    const ok = await store.deletePath(path, isDir);
+    if (ok) {
+      editorPane?.dropCachedTab(path);
+    }
   }
 
   async function handleOpenFileAtLine(path: string, line: number) {
@@ -285,11 +340,20 @@
   }
 
   function handleGlobalKeyDown(e: KeyboardEvent) {
-    if (e.key === 'Escape' && store.activeDiff && !store.paletteOpen && !store.exportModalOpen) {
+    if (
+      e.key === 'Escape' &&
+      store.activeDiff &&
+      !store.paletteOpen &&
+      !store.exportModalOpen &&
+      !store.settingsModalOpen
+    ) {
       e.preventDefault();
       store.closeDiff();
       return;
     }
+
+    // Never hijack AltGr (Ctrl+Alt on Windows European/German keyboards, e.g. AltGr+ß='\', AltGr+E='€') (BUG-01).
+    if (e.altKey || e.getModifierState?.('AltGraph')) return;
 
     const mod = e.ctrlKey || e.metaKey;
     if (!mod) return;
@@ -456,11 +520,12 @@
             expandedDirs={store.expandedDirs}
             onToggleDir={(p) => store.toggleDir(p)}
             onOpenFile={(p) => void store.openFile(p)}
-            onOpenWorkspace={() => void store.openWorkspaceDialog()}
+            onOpenWorkspace={() => void handleOpenWorkspace()}
             onRefresh={() => void store.refreshTree()}
             onCreateFile={(p) => store.createFile(p)}
             onCreateFolder={(p) => store.createFolder(p)}
-            onDeletePath={(p, isDir) => store.deletePath(p, isDir)}
+            onRenamePath={handleRenamePath}
+            onDeletePath={handleDeletePath}
           />
         {:else if store.sidebarView === 'git'}
           <GitPanel
@@ -557,13 +622,16 @@
           }}
           onOpenInEditor={() => {
             if (!store.activeDiff) return;
-            const path = store.activeDiff.path;
+            const wsPath = store.resolveWorkspacePathForGitFile(store.activeDiff.path);
             store.closeDiff();
-            void store.openFile(path);
+            void store.openFile(wsPath);
           }}
           onClose={() => store.closeDiff()}
         />
-      {:else}
+      {/if}
+
+      <!-- Keep EditorPane mounted while DiffViewer is open so CodeMirror undo/redo history is preserved (OPT-03) -->
+      <div class="editor-workspace-layer" class:hidden={Boolean(store.activeDiff)}>
         {#if store.activeTab?.externallyModified}
           <div class="external-banner">
             <span>
@@ -596,6 +664,7 @@
             >
               <EditorPane
                 bind:this={editorPane}
+                workspaceRoot={store.workspaceRoot}
                 filePath={store.activeTab.path}
                 content={store.activeTab.content}
                 revision={store.activeTabRevision}
@@ -626,6 +695,8 @@
                   totalLines={store.cursor.lineCount}
                   renderDocument={api.renderDocument}
                   onUserScroll={handlePreviewScroll}
+                  onOpenRelativeLink={(relPath) => void store.openFile(relPath)}
+                  onOpenExternalURL={(url) => void store.openExternalURL(url)}
                 />
               </section>
             {/if}
@@ -653,7 +724,7 @@
                 <button
                   type="button"
                   class="action-btn"
-                  onclick={() => void store.openWorkspaceDialog()}
+                  onclick={() => void handleOpenWorkspace()}
                 >
                   Open Workspace Folder
                 </button>
@@ -695,7 +766,7 @@
             </div>
           </div>
         {/if}
-      {/if}
+      </div>
     </main>
   </div>
 
@@ -755,6 +826,7 @@
     onRemoveLicense={() => store.removeLicense()}
     onCheckUpdates={(url) => store.checkForUpdates(url)}
     onDownloadUpdate={(url) => store.downloadVerifiedUpdate(url)}
+    onLaunchUpdate={(filePath) => store.launchVerifiedUpdate(filePath)}
     onClose={() => (store.settingsModalOpen = false)}
   />
 </div>
@@ -778,6 +850,18 @@
     display: flex;
     min-height: 0;
     min-width: 0;
+  }
+
+  .editor-workspace-layer {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    min-width: 0;
+  }
+
+  .editor-workspace-layer.hidden {
+    display: none;
   }
 
   .activity-rail {

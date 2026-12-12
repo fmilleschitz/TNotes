@@ -12,15 +12,49 @@ import type { Snippet } from '../lib/types';
 /**
  * Converts standard snippet placeholder syntax (`$1`, `$2`, `$0`, `${1:default}`)
  * into CodeMirror 6's native `snippet()` template syntax (`${1}`, `${2}`, `${}`, `${1:default}`).
- * Escaped dollar signs (`\$1`) are preserved literally.
+ *
+ * - Escaped backslashes (`\\`) are preserved cleanly so `\\$1` yields `\\${1}`.
+ * - Escaped dollars (`\$1`, `\${foo}`) are preserved literally.
+ * - Non-numeric `${var}` (JS template literals / Bash) and `#{expr}` (Ruby / SCSS) are
+ *   brace-escaped (`$\{var}`, `#\{expr}`) so CodeMirror's `Snippet.parse` renders them literally (BUG-12.7).
  */
 export function toCodeMirrorTemplate(body: string): string {
-  // Process line-by-line / char-by-char so escaped \$ and existing ${...} are handled accurately.
   let out = '';
   let i = 0;
   while (i < body.length) {
-    if (body[i] === '\\' && i + 1 < body.length && body[i + 1] === '$') {
-      out += '$';
+    // Handle escaped sequences first so `\\$1` does not swallow the `$1` tab stop.
+    if (body[i] === '\\' && i + 1 < body.length) {
+      const next = body[i + 1];
+      if (next === '\\') {
+        out += '\\\\';
+        i += 2;
+        continue;
+      }
+      if (next === '$') {
+        if (i + 2 < body.length && body[i + 2] === '{') {
+          out += '$\\{';
+          i += 3;
+        } else {
+          out += '$';
+          i += 2;
+        }
+        continue;
+      }
+      if (next === '#') {
+        if (i + 2 < body.length && body[i + 2] === '{') {
+          out += '#\\{';
+          i += 3;
+        } else {
+          out += '#';
+          i += 2;
+        }
+        continue;
+      }
+    }
+
+    // Escape literal `#{...}` so CodeMirror's `[#$]\{` matcher does not turn it into a placeholder.
+    if (body[i] === '#' && body[i + 1] === '{') {
+      out += '#\\{';
       i += 2;
       continue;
     }
@@ -33,14 +67,25 @@ export function toCodeMirrorTemplate(body: string): string {
         continue;
       }
 
-      // Existing ${N} or ${N:placeholder} -> pass through untouched
+      // Numeric placeholder `${N}` or `${N:default}` -> pass through as CodeMirror placeholder.
       if (body[i + 1] === '{') {
-        const close = body.indexOf('}', i + 2);
-        if (close !== -1) {
-          out += body.slice(i, close + 1);
-          i = close + 1;
+        const numericMatch = /^\$\{(\d+)(?::((?:\\[{}]|[^{}])*))?\}/.exec(body.slice(i));
+        if (numericMatch) {
+          const num = numericMatch[1];
+          const def = numericMatch[2];
+          if (num === '0' && def === undefined) {
+            out += '${}';
+          } else {
+            out += numericMatch[0];
+          }
+          i += numericMatch[0].length;
           continue;
         }
+
+        // Non-numeric `${foo}` (JS template literal / Bash var): escape `{` for CodeMirror.
+        out += '$\\{';
+        i += 2;
+        continue;
       }
 
       // Shorthand $0, $1, $2... -> ${} or ${N}

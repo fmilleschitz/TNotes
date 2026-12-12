@@ -46,16 +46,8 @@ export function ExportHTMLDialog(arg1, arg2, arg3) {
   return window['go']['app']['App']['ExportHTMLDialog'](arg1, arg2, arg3);
 }
 
-export function ExportHTMLToPath(arg1, arg2, arg3) {
-  return window['go']['app']['App']['ExportHTMLToPath'](arg1, arg2, arg3);
-}
-
 export function ExportPDFDialog(arg1, arg2, arg3) {
   return window['go']['app']['App']['ExportPDFDialog'](arg1, arg2, arg3);
-}
-
-export function ExportPDFToPath(arg1, arg2, arg3) {
-  return window['go']['app']['App']['ExportPDFToPath'](arg1, arg2, arg3);
 }
 
 export function GetAppVersion() {
@@ -72,6 +64,10 @@ export function GetLicenseStatus() {
 
 export function GetReviewRemote() {
   return window['go']['app']['App']['GetReviewRemote']();
+}
+
+export function GetStartupWarnings() {
+  return window['go']['app']['App']['GetStartupWarnings']();
 }
 
 export function GetTeamConfig() {
@@ -138,6 +134,10 @@ export function GitUnstageFile(arg1) {
   return window['go']['app']['App']['GitUnstageFile'](arg1);
 }
 
+export function HasLicenseFeature(arg1) {
+  return window['go']['app']['App']['HasLicenseFeature'](arg1);
+}
+
 export function ImportLicenseDialog() {
   return window['go']['app']['App']['ImportLicenseDialog']();
 }
@@ -148,6 +148,10 @@ export function InitTeamWorkspace(arg1) {
 
 export function InstallLicenseText(arg1) {
   return window['go']['app']['App']['InstallLicenseText'](arg1);
+}
+
+export function LaunchVerifiedUpdate(arg1) {
+  return window['go']['app']['App']['LaunchVerifiedUpdate'](arg1);
 }
 
 export function ListCodeNoteTags() {
@@ -164,6 +168,10 @@ export function ListReviewComments(arg1) {
 
 export function ListSnippets() {
   return window['go']['app']['App']['ListSnippets']();
+}
+
+export function OpenExternalURL(arg1) {
+  return window['go']['app']['App']['OpenExternalURL'](arg1);
 }
 
 export function OpenWorkspace(arg1) {
@@ -218,6 +226,14 @@ export function SearchCodeNotes(arg1, arg2, arg3) {
   return window['go']['app']['App']['SearchCodeNotes'](arg1, arg2, arg3);
 }
 
+export function SetHasDirtyTabs(arg1) {
+  return window['go']['app']['App']['SetHasDirtyTabs'](arg1);
+}
+
 export function TogglePinCodeNote(arg1) {
   return window['go']['app']['App']['TogglePinCodeNote'](arg1);
+}
+
+export function WorkspaceAssetHandler() {
+  return window['go']['app']['App']['WorkspaceAssetHandler']();
 }

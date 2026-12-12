@@ -23,10 +23,12 @@ func main() {
 		MinWidth:  960,
 		MinHeight: 600,
 		AssetServer: &assetserver.Options{
-			Assets: assets,
+			Assets:  assets,
+			Handler: application.WorkspaceAssetHandler(),
 		},
 		BackgroundColour: &options.RGBA{R: 15, G: 17, B: 23, A: 1},
 		OnStartup:        application.Startup,
+		OnBeforeClose:    application.BeforeClose,
 		OnShutdown:       application.Shutdown,
 		Bind: []interface{}{
 			application,

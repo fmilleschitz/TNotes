@@ -170,7 +170,8 @@
   async function submitToken(e: SubmitEvent) {
     e.preventDefault();
     if (!reviewRemote) return;
-    await onSaveReviewToken(reviewRemote.host, tokenInput);
+    const tokenHost = reviewRemote.apiHost || reviewRemote.host;
+    await onSaveReviewToken(tokenHost, tokenInput);
     tokenInput = '';
     showTokenBox = false;
     await onLoadPRs('open');
@@ -411,7 +412,11 @@
                       type="button"
                       class="tiny-btn danger"
                       title="Discard working-tree changes"
-                      onclick={() => void onDiscardFile(f.path)}
+                      onclick={() => {
+                        if (window.confirm(`Discard all uncommitted working-tree changes in "${f.path}"?`)) {
+                          void onDiscardFile(f.path);
+                        }
+                      }}
                     >
                       ↺
                     </button>
@@ -472,10 +477,15 @@
 
           {#if showTokenBox}
             <form class="token-form" onsubmit={submitToken}>
+              {#if reviewRemote.crossHostOverride}
+                <div class="token-hint" style="color: var(--dirty);">
+                  Notice: <code>.doceditor/config.yaml</code> overrides API host to <code>{reviewRemote.apiHost || reviewRemote.host}</code>.
+                </div>
+              {/if}
               <input
                 type="password"
                 bind:value={tokenInput}
-                placeholder={`Personal Access Token for ${reviewRemote.host}`}
+                placeholder={`Personal Access Token for ${reviewRemote.apiHost || reviewRemote.host}`}
                 class="mono"
               />
               <div class="token-hint">Stored locally in user config (0600), never in Git.</div>

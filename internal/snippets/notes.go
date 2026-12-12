@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 
 	_ "modernc.org/sqlite" // Pure-Go SQLite driver (no CGO) with built-in FTS5 support.
 )
@@ -139,7 +140,7 @@ func (s *NoteStore) seedOnce(ctx context.Context) error {
 			Description: "Full-text search with BM25 column weights in pure-Go SQLite.",
 			Tags:        []string{"sql", "sqlite", "fts5"},
 			Pinned:      false,
-			Code: "SELECT n.id, n.title, bm25(code_notes_fts, 10.0, 4.0, 5.0, 3.0, 8.0) AS rank\n" +
+			Code: "SELECT n.id, n.title, bm25(code_notes_fts, 0.0, 10.0, 4.0, 5.0, 3.0, 8.0) AS rank\n" +
 				"FROM code_notes_fts\n" +
 				"JOIN code_notes n ON n.id = code_notes_fts.id\n" +
 				"WHERE code_notes_fts MATCH '\"http\"*'\n" +
@@ -304,13 +305,14 @@ func (s *NoteStore) Search(ctx context.Context, query string, tagFilter string, 
 	}
 
 	if tagFilter != "" {
-		// Exact tag match against normalized comma-separated tags_csv (",tag,").
-		sqlBuilder.WriteString(` AND (',' || n.tags_csv || ',') LIKE ?`)
-		args = append(args, "%,"+tagFilter+",%")
+		// Exact literal tag match against normalized comma-separated tags_csv (no LIKE wildcard issues).
+		sqlBuilder.WriteString(` AND INSTR(',' || n.tags_csv || ',', ',' || ? || ',') > 0`)
+		args = append(args, tagFilter)
 	}
 
 	if ftsQuery != "" {
-		sqlBuilder.WriteString(` ORDER BY n.pinned DESC, bm25(code_notes_fts, 10.0, 4.0, 5.0, 3.0, 8.0) ASC, n.updated_at DESC LIMIT 200`)
+		// 6 columns in code_notes_fts: id (UNINDEXED -> 0.0), title, language, code, description, tags_csv.
+		sqlBuilder.WriteString(` ORDER BY n.pinned DESC, bm25(code_notes_fts, 0.0, 10.0, 4.0, 5.0, 3.0, 8.0) ASC, n.updated_at DESC LIMIT 200`)
 	} else {
 		sqlBuilder.WriteString(` ORDER BY n.pinned DESC, n.updated_at DESC LIMIT 200`)
 	}
@@ -406,7 +408,8 @@ func scanCodeNote(scanner rowScanner) (CodeNote, error) {
 }
 
 // buildFTS5Query converts free-form user input into a safe FTS5 prefix MATCH expression.
-// Special punctuation (quotes, operators, hyphens, slashes) is neutralized so FTS5 never errors.
+// Special punctuation (quotes, operators, hyphens, slashes) is neutralized and punctuation-only
+// tokens (which FTS5 unicode61 tokenizes to zero terms and rejects) are skipped safely.
 func buildFTS5Query(raw string) string {
 	fields := strings.Fields(raw)
 	if len(fields) == 0 {
@@ -416,13 +419,22 @@ func buildFTS5Query(raw string) string {
 	for _, field := range fields {
 		cleaned := strings.ReplaceAll(field, `"`, "")
 		cleaned = strings.TrimSpace(cleaned)
-		if cleaned == "" {
+		if cleaned == "" || !hasFTS5TokenRune(cleaned) {
 			continue
 		}
 		// Quote token so characters like '-', '/', '+', ':' are searched literally with prefix '*'.
 		tokens = append(tokens, `"`+cleaned+`"*`)
 	}
 	return strings.Join(tokens, " AND ")
+}
+
+func hasFTS5TokenRune(s string) bool {
+	for _, r := range s {
+		if unicode.IsLetter(r) || unicode.IsNumber(r) {
+			return true
+		}
+	}
+	return false
 }
 
 func newNoteID() string {

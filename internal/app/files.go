@@ -43,6 +43,19 @@ var ignoredDirNames = map[string]bool{
 	".svelte-kit":  true,
 	".next":        true,
 	"target":       true,
+	"build":        true,
+	"vendor":       true,
+	".venv":        true,
+	"venv":         true,
+	"__pycache__":  true,
+	".cache":       true,
+	"out":          true,
+	"coverage":     true,
+	".gradle":      true,
+	"bin":          true,
+	"obj":          true,
+	".idea":        true,
+	".vs":          true,
 }
 
 func isIgnoredDir(name string) bool {
@@ -50,16 +63,20 @@ func isIgnoredDir(name string) bool {
 }
 
 // resolveWorkspacePath safely resolves a workspace-relative path and rejects
-// any attempt to escape workspaceRoot via ".." or absolute paths.
+// any attempt to escape workspaceRoot via "..", absolute paths, or symlinks (SEC-04).
 func resolveWorkspacePath(workspaceRoot, relPath string) (string, error) {
 	if workspaceRoot == "" {
 		return "", errors.New("no workspace is open")
 	}
-	cleaned := filepath.Clean(filepath.FromSlash(strings.TrimSpace(relPath)))
+	raw := strings.TrimSpace(relPath)
+	if raw == "" || strings.ContainsRune(raw, 0) {
+		return "", errors.New("empty relative path")
+	}
+	cleaned := filepath.Clean(filepath.FromSlash(raw))
 	if cleaned == "." || cleaned == "" {
 		return "", errors.New("empty relative path")
 	}
-	if filepath.IsAbs(cleaned) {
+	if filepath.IsAbs(cleaned) || strings.HasPrefix(raw, "/") || strings.HasPrefix(raw, `\`) || (len(raw) >= 2 && raw[1] == ':') {
 		return "", fmt.Errorf("path %q must be relative to workspace", relPath)
 	}
 
@@ -75,7 +92,68 @@ func resolveWorkspacePath(workspaceRoot, relPath string) (string, error) {
 	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return "", fmt.Errorf("path %q escapes workspace root", relPath)
 	}
+
+	// Enforce symlink containment against the realpath of workspaceRoot (SEC-04).
+	evalRoot := absRoot
+	if resolved, rErr := filepath.EvalSymlinks(absRoot); rErr == nil {
+		evalRoot = resolved
+	}
+	if err := ensureSymlinkContainment(absRoot, evalRoot, target, relPath); err != nil {
+		return "", err
+	}
+
 	return target, nil
+}
+
+// ensureSymlinkContainment verifies that neither target nor any existing ancestor along its
+// path inside absRoot resolves via symlink to a location outside evalRoot.
+func ensureSymlinkContainment(absRoot, evalRoot, target, displayPath string) error {
+	// First check if target itself exists (including dangling symlinks via Lstat).
+	if info, err := os.Lstat(target); err == nil {
+		if info.Mode()&fs.ModeSymlink != 0 {
+			resolved, rErr := filepath.EvalSymlinks(target)
+			if rErr != nil {
+				// Dangling symlink: reject to prevent writing/reading outside workspace via link target.
+				return fmt.Errorf("path %q is a broken symlink", displayPath)
+			}
+			if !isWithinDir(evalRoot, resolved) {
+				return fmt.Errorf("symlink %q escapes workspace root", displayPath)
+			}
+			return nil
+		}
+		resolved, rErr := filepath.EvalSymlinks(target)
+		if rErr != nil {
+			return fmt.Errorf("resolve path %q: %w", displayPath, rErr)
+		}
+		if !isWithinDir(evalRoot, resolved) {
+			return fmt.Errorf("path %q resolves outside workspace root", displayPath)
+		}
+		return nil
+	}
+
+	// Target does not exist yet (e.g., CreateFile / SaveFile / CreateDirectory):
+	// walk up to the deepest existing ancestor inside absRoot and verify it stays in evalRoot.
+	for cur := filepath.Dir(target); cur != absRoot && cur != filepath.Dir(cur); cur = filepath.Dir(cur) {
+		if _, err := os.Lstat(cur); err == nil {
+			resolved, rErr := filepath.EvalSymlinks(cur)
+			if rErr != nil {
+				return fmt.Errorf("ancestor of %q is an unresolvable symlink", displayPath)
+			}
+			if !isWithinDir(evalRoot, resolved) {
+				return fmt.Errorf("ancestor symlink of %q escapes workspace root", displayPath)
+			}
+			return nil
+		}
+	}
+	return nil
+}
+
+func isWithinDir(base, candidate string) bool {
+	rel, err := filepath.Rel(base, candidate)
+	if err != nil {
+		return false
+	}
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 func toSlashRel(workspaceRoot, absPath string) (string, error) {

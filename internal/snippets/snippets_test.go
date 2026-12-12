@@ -128,6 +128,47 @@ func TestSnippetManager_MultiSnippetYAMLFile(t *testing.T) {
 	if len(items) != 2 {
 		t.Fatalf("expected 2 snippets from multi-snippet YAML, got %d: %+v", len(items), items)
 	}
+
+	// BUG-02: Deleting one snippet from a multi-snippet YAML bundle must preserve its sibling.
+	if err := mgr.Delete(items[0].ID); err != nil {
+		t.Fatalf("Delete from multi-snippet bundle failed: %v", err)
+	}
+	afterDel, err := mgr.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(afterDel) != 1 || afterDel[0].ID != items[1].ID {
+		t.Fatalf("expected sibling snippet to remain after deleting one bundle entry, got %+v", afterDel)
+	}
+
+	// SEC-03: Traversal ID must be sanitized and stay inside snippets directory.
+	saved, err := mgr.Save(Snippet{
+		ID:       "../../outside-evil",
+		Title:    "Traversal Test",
+		Trigger:  "!safe",
+		Language: "go",
+		Body:     "ok",
+		Scope:    ScopeUser,
+	})
+	if err != nil {
+		t.Fatalf("Save with traversal ID failed: %v", err)
+	}
+	rel, err := filepath.Rel(userDir, saved.FilePath)
+	if err != nil || strings.HasPrefix(rel, "..") {
+		t.Fatalf("snippet escaped userDir: %q", saved.FilePath)
+	}
+
+	// Non-ASCII / punctuation-only trigger & title must generate a fallback ID.
+	nonASCII, err := mgr.Save(Snippet{
+		Title:    "🚀!!!",
+		Trigger:  "!!!",
+		Language: "markdown",
+		Body:     "hello",
+		Scope:    ScopeUser,
+	})
+	if err != nil || !strings.HasPrefix(nonASCII.ID, "snippet-") {
+		t.Fatalf("expected generated fallback ID for non-ASCII snippet, got id=%q err=%v", nonASCII.ID, err)
+	}
 }
 
 func TestNoteStore_FTS5SearchTagsAndPinning(t *testing.T) {
@@ -218,5 +259,24 @@ func TestNoteStore_FTS5SearchTagsAndPinning(t *testing.T) {
 	}
 	if len(afterDel) != 0 {
 		t.Fatalf("expected 0 results after delete, got %+v", afterDel)
+	}
+
+	// BUG-05: Punctuation-only FTS5 query must not error, and tag filter must not treat '%'/'_' as wildcards.
+	if _, err := store.Search(ctx, "--- *** ???", "", ""); err != nil {
+		t.Fatalf("punctuation-only FTS5 query errored: %v", err)
+	}
+	if _, err := store.Upsert(ctx, CodeNote{
+		Title:    "Comma Tag Split",
+		Language: "go",
+		Code:     "fmt.Println()",
+		Tags:     []string{"alpha, beta", "gamma"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if hits, err := store.Search(ctx, "", "%", ""); err != nil || len(hits) != 0 {
+		t.Fatalf("expected wildcard '%%' tag filter to return 0 hits, got err=%v hits=%d", err, len(hits))
+	}
+	if hits, err := store.Search(ctx, "", "beta", ""); err != nil || len(hits) != 1 {
+		t.Fatalf("expected comma-split tag 'beta' to match 1 note, got err=%v hits=%d", err, len(hits))
 	}
 }

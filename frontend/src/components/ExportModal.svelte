@@ -67,6 +67,18 @@
     localBrowser = await onDetectBrowser(browserOverride);
   }
 
+  $effect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
+
   async function handleExport(e: SubmitEvent) {
     e.preventDefault();
     errorMsg = '';

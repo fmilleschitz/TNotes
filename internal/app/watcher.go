@@ -17,11 +17,14 @@ type FileChangeEvent struct {
 	Op   string `json:"op"`
 }
 
+const maxWatchedDirs = 2000
+
 type workspaceWatcher struct {
 	root          string
 	watcher       *fsnotify.Watcher
 	onTreeChanged func()
 	onFileChanged func(FileChangeEvent)
+	watchedCount  int
 
 	done      chan struct{}
 	closeOnce sync.Once
@@ -65,13 +68,31 @@ func (ww *workspaceWatcher) addDirRecursive(base string) error {
 		if err != nil {
 			return nil
 		}
+		if d.Type()&fs.ModeSymlink != 0 {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
 		if !d.IsDir() {
 			return nil
 		}
 		if path != base && isIgnoredDir(d.Name()) {
 			return filepath.SkipDir
 		}
-		_ = ww.watcher.Add(path)
+		// Enforce maxTreeDepth and maxWatchedDirs to prevent Linux inotify fd exhaustion (OPT-05).
+		if rel, rErr := filepath.Rel(ww.root, path); rErr == nil && rel != "." {
+			depth := strings.Count(filepath.ToSlash(rel), "/") + 1
+			if depth > maxTreeDepth {
+				return filepath.SkipDir
+			}
+		}
+		if ww.watchedCount >= maxWatchedDirs {
+			return filepath.SkipDir
+		}
+		if addErr := ww.watcher.Add(path); addErr == nil {
+			ww.watchedCount++
+		}
 		return nil
 	})
 }
@@ -97,10 +118,12 @@ func (ww *workspaceWatcher) loop() {
 	const fileDebounce = 120 * time.Millisecond
 
 	var (
-		mu          sync.Mutex
-		treeTimer   *time.Timer
-		fileTimers  = make(map[string]*time.Timer)
-		pendingOps  = make(map[string]string)
+		mu         sync.Mutex
+		treeTimer  *time.Timer
+		treeGen    uint64
+		fileTimers = make(map[string]*time.Timer)
+		fileGens   = make(map[string]uint64)
+		pendingOps = make(map[string]string)
 	)
 
 	triggerTree := func() {
@@ -109,7 +132,15 @@ func (ww *workspaceWatcher) loop() {
 		if treeTimer != nil {
 			treeTimer.Stop()
 		}
+		treeGen++
+		gen := treeGen
 		treeTimer = time.AfterFunc(treeDebounce, func() {
+			mu.Lock()
+			if treeGen != gen {
+				mu.Unlock()
+				return
+			}
+			mu.Unlock()
 			select {
 			case <-ww.done:
 				return
@@ -128,8 +159,15 @@ func (ww *workspaceWatcher) loop() {
 		if t, ok := fileTimers[relPath]; ok {
 			t.Stop()
 		}
+		fileGens[relPath]++
+		gen := fileGens[relPath]
 		fileTimers[relPath] = time.AfterFunc(fileDebounce, func() {
 			mu.Lock()
+			// Guard against stale callbacks that already fired before Stop() took effect (BUG-10).
+			if fileGens[relPath] != gen {
+				mu.Unlock()
+				return
+			}
 			finalOp := pendingOps[relPath]
 			delete(pendingOps, relPath)
 			delete(fileTimers, relPath)

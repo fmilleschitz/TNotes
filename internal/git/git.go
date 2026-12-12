@@ -9,9 +9,11 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -22,14 +24,15 @@ const (
 
 // FileStatus represents the working-tree and index status of a single repository path.
 type FileStatus struct {
-	Path      string `json:"path"`
-	OrigPath  string `json:"origPath,omitempty"`
-	Index     string `json:"index"`
-	WorkDir   string `json:"workDir"`
-	Staged    bool   `json:"staged"`
-	Unstaged  bool   `json:"unstaged"`
-	Untracked bool   `json:"untracked"`
-	Conflict  bool   `json:"conflict"`
+	Path          string `json:"path"`
+	WorkspacePath string `json:"workspacePath,omitempty"`
+	OrigPath      string `json:"origPath,omitempty"`
+	Index         string `json:"index"`
+	WorkDir       string `json:"workDir"`
+	Staged        bool   `json:"staged"`
+	Unstaged      bool   `json:"unstaged"`
+	Untracked     bool   `json:"untracked"`
+	Conflict      bool   `json:"conflict"`
 }
 
 // RepoSummary describes the current Git state of a workspace directory.
@@ -106,10 +109,63 @@ func NewRunner() *Runner {
 	return &Runner{}
 }
 
-// Available reports whether a system git binary is reachable on PATH.
+var (
+	gitLookupOnce sync.Once
+	gitLookupOK   bool
+)
+
+// Available reports whether a system git binary is reachable on PATH (cached after first lookup).
 func Available() bool {
-	_, err := exec.LookPath("git")
-	return err == nil
+	gitLookupOnce.Do(func() {
+		_, err := exec.LookPath("git")
+		gitLookupOK = err == nil
+	})
+	return gitLookupOK
+}
+
+// resolveRepoRoot finds the top-level Git working tree root containing dir so repo-relative
+// paths always work even when the open workspace is a subdirectory of the Git repository (BUG-07).
+func (r *Runner) resolveRepoRoot(ctx context.Context, dir string) (string, error) {
+	if strings.TrimSpace(dir) == "" {
+		return "", errors.New("repository directory is required")
+	}
+	rootOut, stderr, err := r.run(ctx, dir, localGitTimeout, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return "", fmt.Errorf("not a git repository: %w (%s)", err, strings.TrimSpace(stderr))
+	}
+	root := strings.TrimSpace(rootOut)
+	if root == "" {
+		return "", errors.New("not a git repository")
+	}
+	return root, nil
+}
+
+// RemoteInfoRaw resolves only the repository root and primary remote URL without running `git status`.
+func (r *Runner) RemoteInfoRaw(ctx context.Context, repoDir string) (repoRoot, remoteName, remoteURL string, isRepo bool) {
+	if !Available() || strings.TrimSpace(repoDir) == "" {
+		return "", "", "", false
+	}
+	root, err := r.resolveRepoRoot(ctx, repoDir)
+	if err != nil {
+		return "", "", "", false
+	}
+	name, url := r.primaryRemote(ctx, root)
+	return root, name, url, true
+}
+
+func (r *Runner) primaryRemote(ctx context.Context, repoRoot string) (string, string) {
+	if urlOut, _, err := r.run(ctx, repoRoot, localGitTimeout, "remote", "get-url", "origin"); err == nil {
+		return "origin", strings.TrimSpace(urlOut)
+	}
+	if remotesOut, _, rErr := r.run(ctx, repoRoot, localGitTimeout, "remote"); rErr == nil {
+		remotes := strings.Fields(remotesOut)
+		if len(remotes) > 0 {
+			if u, _, uErr := r.run(ctx, repoRoot, localGitTimeout, "remote", "get-url", remotes[0]); uErr == nil {
+				return remotes[0], strings.TrimSpace(u)
+			}
+		}
+	}
+	return "", ""
 }
 
 func (r *Runner) run(ctx context.Context, dir string, timeout time.Duration, args ...string) (string, string, error) {
@@ -166,12 +222,12 @@ func (r *Runner) Summary(ctx context.Context, repoDir string) (RepoSummary, erro
 	summary.IsRepo = true
 	summary.Root = strings.TrimSpace(rootOut)
 
-	statusOut, stderr, err := r.run(ctx, summary.Root, localGitTimeout, "status", "--porcelain=v2", "--branch", "-uall")
+	statusRaw, stderr, err := r.runRaw(ctx, summary.Root, localGitTimeout, "status", "--porcelain=v2", "--branch", "-uall", "-z")
 	if err != nil {
 		return summary, fmt.Errorf("git status: %w (%s)", err, strings.TrimSpace(stderr))
 	}
 
-	parsed := parsePorcelainV2(statusOut)
+	parsed := parsePorcelainV2Z(statusRaw)
 	summary.Branch = parsed.Branch
 	summary.Upstream = parsed.Upstream
 	summary.Ahead = parsed.Ahead
@@ -181,18 +237,7 @@ func (r *Runner) Summary(ctx context.Context, repoDir string) (RepoSummary, erro
 	summary.Clean = len(parsed.Files) == 0
 
 	// Resolve primary remote URL (prefer origin, fallback to first configured remote).
-	if urlOut, _, err := r.run(ctx, summary.Root, localGitTimeout, "remote", "get-url", "origin"); err == nil {
-		summary.RemoteName = "origin"
-		summary.RemoteURL = strings.TrimSpace(urlOut)
-	} else if remotesOut, _, rErr := r.run(ctx, summary.Root, localGitTimeout, "remote"); rErr == nil {
-		remotes := strings.Fields(remotesOut)
-		if len(remotes) > 0 {
-			if u, _, uErr := r.run(ctx, summary.Root, localGitTimeout, "remote", "get-url", remotes[0]); uErr == nil {
-				summary.RemoteName = remotes[0]
-				summary.RemoteURL = strings.TrimSpace(u)
-			}
-		}
-	}
+	summary.RemoteName, summary.RemoteURL = r.primaryRemote(ctx, summary.Root)
 
 	return summary, nil
 }
@@ -217,9 +262,13 @@ func (r *Runner) CurrentBranch(ctx context.Context, repoDir string) (string, err
 
 // Branches returns all local branches sorted with the active branch first.
 func (r *Runner) Branches(ctx context.Context, repoDir string) ([]BranchInfo, error) {
+	root, err := r.resolveRepoRoot(ctx, repoDir)
+	if err != nil {
+		return nil, err
+	}
 	out, stderr, err := r.run(
 		ctx,
-		repoDir,
+		root,
 		localGitTimeout,
 		"branch",
 		"--format=%(HEAD)\t%(refname:short)\t%(upstream:short)\t%(objectname:short)",
@@ -258,7 +307,11 @@ func (r *Runner) CreateBranch(ctx context.Context, repoDir string, name string, 
 	if err := validateRefName(name); err != nil {
 		return err
 	}
-	if _, stderr, err := r.run(ctx, repoDir, localGitTimeout, "check-ref-format", "--branch", name); err != nil {
+	root, err := r.resolveRepoRoot(ctx, repoDir)
+	if err != nil {
+		return err
+	}
+	if _, stderr, err := r.run(ctx, root, localGitTimeout, "check-ref-format", "--branch", name); err != nil {
 		return fmt.Errorf("invalid branch name %q: %s", name, strings.TrimSpace(stderr))
 	}
 	var args []string
@@ -267,7 +320,7 @@ func (r *Runner) CreateBranch(ctx context.Context, repoDir string, name string, 
 	} else {
 		args = []string{"branch", name}
 	}
-	if _, stderr, err := r.run(ctx, repoDir, localGitTimeout, args...); err != nil {
+	if _, stderr, err := r.run(ctx, root, localGitTimeout, args...); err != nil {
 		return fmt.Errorf("create branch %q: %w (%s)", name, err, strings.TrimSpace(stderr))
 	}
 	return nil
@@ -279,7 +332,11 @@ func (r *Runner) CheckoutBranch(ctx context.Context, repoDir string, name string
 	if err := validateRefName(name); err != nil {
 		return err
 	}
-	if _, stderr, err := r.run(ctx, repoDir, localGitTimeout, "checkout", name); err != nil {
+	root, err := r.resolveRepoRoot(ctx, repoDir)
+	if err != nil {
+		return err
+	}
+	if _, stderr, err := r.run(ctx, root, localGitTimeout, "checkout", name); err != nil {
 		return fmt.Errorf("checkout branch %q: %w (%s)", name, err, strings.TrimSpace(stderr))
 	}
 	return nil
@@ -287,19 +344,27 @@ func (r *Runner) CheckoutBranch(ctx context.Context, repoDir string, name string
 
 // StageFile stages a single file (including deletions or untracked files).
 func (r *Runner) StageFile(ctx context.Context, repoDir string, relPath string) error {
-	relPath = strings.TrimSpace(relPath)
-	if relPath == "" {
-		return errors.New("file path is required")
+	cleanPath, err := validateRepoRelPath(relPath)
+	if err != nil {
+		return err
 	}
-	if _, stderr, err := r.run(ctx, repoDir, localGitTimeout, "add", "--", relPath); err != nil {
-		return fmt.Errorf("stage %q: %w (%s)", relPath, err, strings.TrimSpace(stderr))
+	root, err := r.resolveRepoRoot(ctx, repoDir)
+	if err != nil {
+		return err
+	}
+	if _, stderr, err := r.run(ctx, root, localGitTimeout, "add", "--", cleanPath); err != nil {
+		return fmt.Errorf("stage %q: %w (%s)", cleanPath, err, strings.TrimSpace(stderr))
 	}
 	return nil
 }
 
 // StageAll stages all modified, deleted, and untracked files in the repository.
 func (r *Runner) StageAll(ctx context.Context, repoDir string) error {
-	if _, stderr, err := r.run(ctx, repoDir, localGitTimeout, "add", "-A"); err != nil {
+	root, err := r.resolveRepoRoot(ctx, repoDir)
+	if err != nil {
+		return err
+	}
+	if _, stderr, err := r.run(ctx, root, localGitTimeout, "add", "-A"); err != nil {
 		return fmt.Errorf("stage all: %w (%s)", err, strings.TrimSpace(stderr))
 	}
 	return nil
@@ -307,32 +372,40 @@ func (r *Runner) StageAll(ctx context.Context, repoDir string) error {
 
 // UnstageFile removes a file from the Git staging index while keeping working-tree edits.
 func (r *Runner) UnstageFile(ctx context.Context, repoDir string, relPath string) error {
-	relPath = strings.TrimSpace(relPath)
-	if relPath == "" {
-		return errors.New("file path is required")
+	cleanPath, err := validateRepoRelPath(relPath)
+	if err != nil {
+		return err
+	}
+	root, err := r.resolveRepoRoot(ctx, repoDir)
+	if err != nil {
+		return err
 	}
 	// Check if HEAD exists; on unborn branches, fall back to `git rm --cached`.
-	if _, _, headErr := r.run(ctx, repoDir, localGitTimeout, "rev-parse", "--verify", "HEAD"); headErr != nil {
-		if _, stderr, err := r.run(ctx, repoDir, localGitTimeout, "rm", "--cached", "--", relPath); err != nil {
-			return fmt.Errorf("unstage %q: %w (%s)", relPath, err, strings.TrimSpace(stderr))
+	if _, _, headErr := r.run(ctx, root, localGitTimeout, "rev-parse", "--verify", "HEAD"); headErr != nil {
+		if _, stderr, err := r.run(ctx, root, localGitTimeout, "rm", "--cached", "--", cleanPath); err != nil {
+			return fmt.Errorf("unstage %q: %w (%s)", cleanPath, err, strings.TrimSpace(stderr))
 		}
 		return nil
 	}
-	if _, stderr, err := r.run(ctx, repoDir, localGitTimeout, "reset", "HEAD", "--", relPath); err != nil {
-		return fmt.Errorf("unstage %q: %w (%s)", relPath, err, strings.TrimSpace(stderr))
+	if _, stderr, err := r.run(ctx, root, localGitTimeout, "reset", "HEAD", "--", cleanPath); err != nil {
+		return fmt.Errorf("unstage %q: %w (%s)", cleanPath, err, strings.TrimSpace(stderr))
 	}
 	return nil
 }
 
 // UnstageAll clears all staged changes from the index.
 func (r *Runner) UnstageAll(ctx context.Context, repoDir string) error {
-	if _, _, headErr := r.run(ctx, repoDir, localGitTimeout, "rev-parse", "--verify", "HEAD"); headErr != nil {
-		if _, stderr, err := r.run(ctx, repoDir, localGitTimeout, "rm", "-r", "--cached", "."); err != nil {
+	root, err := r.resolveRepoRoot(ctx, repoDir)
+	if err != nil {
+		return err
+	}
+	if _, _, headErr := r.run(ctx, root, localGitTimeout, "rev-parse", "--verify", "HEAD"); headErr != nil {
+		if _, stderr, err := r.run(ctx, root, localGitTimeout, "rm", "-r", "--cached", "."); err != nil {
 			return fmt.Errorf("unstage all: %w (%s)", err, strings.TrimSpace(stderr))
 		}
 		return nil
 	}
-	if _, stderr, err := r.run(ctx, repoDir, localGitTimeout, "reset", "HEAD"); err != nil {
+	if _, stderr, err := r.run(ctx, root, localGitTimeout, "reset", "HEAD"); err != nil {
 		return fmt.Errorf("unstage all: %w (%s)", err, strings.TrimSpace(stderr))
 	}
 	return nil
@@ -340,12 +413,16 @@ func (r *Runner) UnstageAll(ctx context.Context, repoDir string) error {
 
 // DiscardFile reverts unstaged working-tree edits for a tracked file.
 func (r *Runner) DiscardFile(ctx context.Context, repoDir string, relPath string) error {
-	relPath = strings.TrimSpace(relPath)
-	if relPath == "" {
-		return errors.New("file path is required")
+	cleanPath, err := validateRepoRelPath(relPath)
+	if err != nil {
+		return err
 	}
-	if _, stderr, err := r.run(ctx, repoDir, localGitTimeout, "checkout", "--", relPath); err != nil {
-		return fmt.Errorf("discard changes for %q: %w (%s)", relPath, err, strings.TrimSpace(stderr))
+	root, err := r.resolveRepoRoot(ctx, repoDir)
+	if err != nil {
+		return err
+	}
+	if _, stderr, err := r.run(ctx, root, localGitTimeout, "checkout", "--", cleanPath); err != nil {
+		return fmt.Errorf("discard changes for %q: %w (%s)", cleanPath, err, strings.TrimSpace(stderr))
 	}
 	return nil
 }
@@ -356,10 +433,14 @@ func (r *Runner) Commit(ctx context.Context, repoDir string, message string) (Co
 	if message == "" {
 		return CommitInfo{}, errors.New("commit message is required")
 	}
-	if _, stderr, err := r.run(ctx, repoDir, localGitTimeout, "commit", "-m", message); err != nil {
+	root, err := r.resolveRepoRoot(ctx, repoDir)
+	if err != nil {
+		return CommitInfo{}, err
+	}
+	if _, stderr, err := r.run(ctx, root, localGitTimeout, "commit", "-m", message); err != nil {
 		return CommitInfo{}, fmt.Errorf("git commit: %w (%s)", err, strings.TrimSpace(stderr))
 	}
-	commits, err := r.RecentCommits(ctx, repoDir, 1)
+	commits, err := r.RecentCommits(ctx, root, 1)
 	if err != nil || len(commits) == 0 {
 		return CommitInfo{Subject: firstLine(message)}, nil
 	}
@@ -368,7 +449,11 @@ func (r *Runner) Commit(ctx context.Context, repoDir string, message string) (Co
 
 // Pull fetches and integrates upstream changes for the current branch.
 func (r *Runner) Pull(ctx context.Context, repoDir string) (string, error) {
-	stdout, stderr, err := r.run(ctx, repoDir, networkGitTimeout, "pull")
+	root, err := r.resolveRepoRoot(ctx, repoDir)
+	if err != nil {
+		return "", err
+	}
+	stdout, stderr, err := r.run(ctx, root, networkGitTimeout, "pull")
 	combined := strings.TrimSpace(strings.TrimSpace(stdout) + "\n" + strings.TrimSpace(stderr))
 	if err != nil {
 		return combined, fmt.Errorf("git pull: %w (%s)", err, combined)
@@ -381,9 +466,13 @@ func (r *Runner) Pull(ctx context.Context, repoDir string) (string, error) {
 
 // Push pushes local commits to the configured remote (optionally setting upstream).
 func (r *Runner) Push(ctx context.Context, repoDir string, setUpstream bool) (string, error) {
+	root, err := r.resolveRepoRoot(ctx, repoDir)
+	if err != nil {
+		return "", err
+	}
 	args := []string{"push"}
 	if setUpstream {
-		sum, err := r.Summary(ctx, repoDir)
+		sum, err := r.Summary(ctx, root)
 		if err != nil {
 			return "", err
 		}
@@ -395,7 +484,7 @@ func (r *Runner) Push(ctx context.Context, repoDir string, setUpstream bool) (st
 			args = []string{"push", "-u", remote, sum.Branch}
 		}
 	}
-	stdout, stderr, err := r.run(ctx, repoDir, networkGitTimeout, args...)
+	stdout, stderr, err := r.run(ctx, root, networkGitTimeout, args...)
 	combined := strings.TrimSpace(strings.TrimSpace(stdout) + "\n" + strings.TrimSpace(stderr))
 	if err != nil {
 		return combined, fmt.Errorf("git push: %w (%s)", err, combined)
@@ -411,9 +500,13 @@ func (r *Runner) RecentCommits(ctx context.Context, repoDir string, limit int) (
 	if limit <= 0 {
 		limit = 15
 	}
+	root, err := r.resolveRepoRoot(ctx, repoDir)
+	if err != nil {
+		return []CommitInfo{}, nil
+	}
 	out, _, err := r.run(
 		ctx,
-		repoDir,
+		root,
 		localGitTimeout,
 		"log",
 		fmt.Sprintf("-n%d", limit),
@@ -448,19 +541,18 @@ func (r *Runner) RecentCommits(ctx context.Context, repoDir string, limit int) (
 // If staged is true: compares HEAD:<path> vs index :<path>.
 // If staged is false: compares index :<path> (or HEAD:<path>) vs working-tree file on disk.
 func (r *Runner) FileDiffContents(ctx context.Context, repoDir string, relPath string, staged bool) (FileDiff, error) {
-	relPath = filepath.ToSlash(strings.TrimSpace(relPath))
-	if relPath == "" {
-		return FileDiff{}, errors.New("file path is required")
+	cleanPath, err := validateRepoRelPath(relPath)
+	if err != nil {
+		return FileDiff{}, err
 	}
 
-	rootOut, _, err := r.run(ctx, repoDir, localGitTimeout, "rev-parse", "--show-toplevel")
+	repoRoot, err := r.resolveRepoRoot(ctx, repoDir)
 	if err != nil {
-		return FileDiff{}, fmt.Errorf("not a git repository: %w", err)
+		return FileDiff{}, err
 	}
-	repoRoot := strings.TrimSpace(rootOut)
 
 	diff := FileDiff{
-		Path:   relPath,
+		Path:   cleanPath,
 		Staged: staged,
 	}
 
@@ -470,25 +562,28 @@ func (r *Runner) FileDiffContents(ctx context.Context, repoDir string, relPath s
 	if staged {
 		diff.OriginalLabel = "HEAD"
 		diff.ModifiedLabel = "Staged (Index)"
-		if b, _, err := r.runRaw(ctx, repoRoot, localGitTimeout, "show", "HEAD:"+relPath); err == nil {
+		if b, _, err := r.runRaw(ctx, repoRoot, localGitTimeout, "show", "HEAD:"+cleanPath); err == nil {
 			origBytes = b
 			origExists = true
 		}
-		if b, _, err := r.runRaw(ctx, repoRoot, localGitTimeout, "show", ":"+relPath); err == nil {
+		if b, _, err := r.runRaw(ctx, repoRoot, localGitTimeout, "show", ":"+cleanPath); err == nil {
 			modBytes = b
 			modExists = true
 		}
 	} else {
 		diff.OriginalLabel = "Index / HEAD"
 		diff.ModifiedLabel = "Working Tree"
-		if b, _, err := r.runRaw(ctx, repoRoot, localGitTimeout, "show", ":"+relPath); err == nil {
+		if b, _, err := r.runRaw(ctx, repoRoot, localGitTimeout, "show", ":"+cleanPath); err == nil {
 			origBytes = b
 			origExists = true
-		} else if b, _, err := r.runRaw(ctx, repoRoot, localGitTimeout, "show", "HEAD:"+relPath); err == nil {
+		} else if b, _, err := r.runRaw(ctx, repoRoot, localGitTimeout, "show", "HEAD:"+cleanPath); err == nil {
 			origBytes = b
 			origExists = true
 		}
-		diskPath := filepath.Join(repoRoot, filepath.FromSlash(relPath))
+		diskPath, containmentErr := resolveRepoDiskPath(repoRoot, cleanPath)
+		if containmentErr != nil {
+			return FileDiff{}, containmentErr
+		}
 		if b, err := os.ReadFile(diskPath); err == nil {
 			modBytes = b
 			modExists = true
@@ -507,6 +602,56 @@ func (r *Runner) FileDiffContents(ctx context.Context, repoDir string, relPath s
 	return diff, nil
 }
 
+func validateRepoRelPath(raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", errors.New("file path is required")
+	}
+	if strings.ContainsRune(raw, 0) {
+		return "", errors.New("invalid file path")
+	}
+	// Reject Windows drive prefixes or absolute paths before converting slashes.
+	if filepath.IsAbs(raw) || strings.HasPrefix(raw, "/") || strings.HasPrefix(raw, `\`) || (len(raw) >= 2 && raw[1] == ':') {
+		return "", fmt.Errorf("repository path must be relative: %q", raw)
+	}
+	slashed := strings.ReplaceAll(raw, `\`, "/")
+	cleaned := path.Clean(slashed)
+	if cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "../") || strings.HasPrefix(cleaned, "/") {
+		return "", fmt.Errorf("repository path escapes root: %q", raw)
+	}
+	return cleaned, nil
+}
+
+func resolveRepoDiskPath(repoRoot, cleanRelPath string) (string, error) {
+	absRoot, err := filepath.Abs(repoRoot)
+	if err != nil {
+		return "", fmt.Errorf("resolve repo root: %w", err)
+	}
+	evalRoot := absRoot
+	if resolved, err := filepath.EvalSymlinks(absRoot); err == nil {
+		evalRoot = resolved
+	}
+
+	diskPath := filepath.Join(absRoot, filepath.FromSlash(cleanRelPath))
+	rel, err := filepath.Rel(absRoot, diskPath)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("file path escapes repository root: %q", cleanRelPath)
+	}
+
+	// If the file exists on disk, verify symlinks do not escape the repository root (SEC-04).
+	if resolved, err := filepath.EvalSymlinks(diskPath); err == nil {
+		evalRel, relErr := filepath.Rel(evalRoot, resolved)
+		if relErr != nil || evalRel == ".." || strings.HasPrefix(evalRel, ".."+string(filepath.Separator)) {
+			return "", fmt.Errorf("symlink escapes repository root: %q", cleanRelPath)
+		}
+		return resolved, nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return "", fmt.Errorf("inspect file path: %w", err)
+	}
+
+	return diskPath, nil
+}
+
 type parsedPorcelain struct {
 	Branch   string
 	Upstream string
@@ -514,6 +659,113 @@ type parsedPorcelain struct {
 	Behind   int
 	Detached bool
 	Files    []FileStatus
+}
+
+// parsePorcelainV2Z parses NUL-delimited `git status --porcelain=v2 --branch -uall -z` output,
+// preserving UTF-8 characters (umlauts), spaces, quotes, and special characters without C-escaping (BUG-06).
+func parsePorcelainV2Z(raw []byte) parsedPorcelain {
+	res := parsedPorcelain{Files: []FileStatus{}}
+	records := bytes.Split(raw, []byte{0})
+	for i := 0; i < len(records); i++ {
+		rec := string(records[i])
+		if rec == "" {
+			continue
+		}
+
+		switch {
+		case strings.HasPrefix(rec, "# branch.head "):
+			head := strings.TrimSpace(strings.TrimPrefix(rec, "# branch.head "))
+			res.Branch = head
+			res.Detached = head == "(detached)"
+
+		case strings.HasPrefix(rec, "# branch.upstream "):
+			res.Upstream = strings.TrimSpace(strings.TrimPrefix(rec, "# branch.upstream "))
+
+		case strings.HasPrefix(rec, "# branch.ab "):
+			parseBranchAB(strings.TrimPrefix(rec, "# branch.ab "), &res)
+
+		case strings.HasPrefix(rec, "1 "):
+			// Ordinary changed entry: `1 XY sub mH mI mW hH hI path`
+			parts := strings.SplitN(rec, " ", 9)
+			if len(parts) < 9 || len(parts[1]) < 2 {
+				continue
+			}
+			xy := parts[1]
+			idxChar := string(xy[0])
+			workChar := string(xy[1])
+			res.Files = append(res.Files, FileStatus{
+				Path:     parts[8],
+				Index:    idxChar,
+				WorkDir:  workChar,
+				Staged:   idxChar != ".",
+				Unstaged: workChar != ".",
+			})
+
+		case strings.HasPrefix(rec, "2 "):
+			// Renamed/copied entry with -z: `2 XY sub mH mI mW hH hI Xscore path\0origPath\0`
+			parts := strings.SplitN(rec, " ", 10)
+			origPath := ""
+			if i+1 < len(records) {
+				i++
+				origPath = string(records[i])
+			}
+			if len(parts) < 10 || len(parts[1]) < 2 {
+				continue
+			}
+			xy := parts[1]
+			idxChar := string(xy[0])
+			workChar := string(xy[1])
+			res.Files = append(res.Files, FileStatus{
+				Path:     parts[9],
+				OrigPath: origPath,
+				Index:    idxChar,
+				WorkDir:  workChar,
+				Staged:   idxChar != ".",
+				Unstaged: workChar != ".",
+			})
+
+		case strings.HasPrefix(rec, "u "):
+			// Unmerged entry: `u XY sub m1 m2 m3 mW h1 h2 h3 path`
+			parts := strings.SplitN(rec, " ", 11)
+			if len(parts) < 11 || len(parts[1]) < 2 {
+				continue
+			}
+			xy := parts[1]
+			res.Files = append(res.Files, FileStatus{
+				Path:     parts[10],
+				Index:    string(xy[0]),
+				WorkDir:  string(xy[1]),
+				Staged:   true,
+				Unstaged: true,
+				Conflict: true,
+			})
+
+		case strings.HasPrefix(rec, "? "):
+			pathStr := strings.TrimPrefix(rec, "? ")
+			res.Files = append(res.Files, FileStatus{
+				Path:      pathStr,
+				Index:     "?",
+				WorkDir:   "?",
+				Unstaged:  true,
+				Untracked: true,
+			})
+		}
+	}
+	return res
+}
+
+func parseBranchAB(raw string, res *parsedPorcelain) {
+	for _, f := range strings.Fields(raw) {
+		if strings.HasPrefix(f, "+") {
+			if n, err := strconv.Atoi(strings.TrimPrefix(f, "+")); err == nil {
+				res.Ahead = n
+			}
+		} else if strings.HasPrefix(f, "-") {
+			if n, err := strconv.Atoi(strings.TrimPrefix(f, "-")); err == nil {
+				res.Behind = n
+			}
+		}
+	}
 }
 
 func parsePorcelainV2(output string) parsedPorcelain {

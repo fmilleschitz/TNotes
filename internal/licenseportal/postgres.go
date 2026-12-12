@@ -226,6 +226,14 @@ func (s *PostgresStore) AssignSeat(ctx context.Context, orgID string, email stri
 
 // ListSeats returns all seats (active first, then revoked) for orgID.
 func (s *PostgresStore) ListSeats(ctx context.Context, orgID string) ([]Seat, error) {
+	var exists int
+	if err := s.db.QueryRowContext(ctx, `SELECT 1 FROM organizations WHERE id = $1`, orgID).Scan(&exists); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, ErrNotFound
+		}
+		return nil, fmt.Errorf("verify organization: %w", err)
+	}
+
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT id, org_id, email, user_name, active, assigned_at, revoked_at
 		FROM seats

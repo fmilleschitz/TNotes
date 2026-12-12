@@ -5,10 +5,12 @@ package export
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"fmt"
 	"html/template"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -17,13 +19,15 @@ import (
 
 // HTMLOptions configures standalone HTML export.
 type HTMLOptions struct {
-	Title       string `json:"title"`
-	Subtitle    string `json:"subtitle,omitempty"`
-	Author      string `json:"author,omitempty"`
-	IncludeMath bool   `json:"includeMath"`
-	IncludeTOC  bool   `json:"includeToc"`
-	Theme       string `json:"theme"` // "light" (default) or "dark"
-	CustomCSS   string `json:"customCss,omitempty"`
+	Title         string `json:"title"`
+	Subtitle      string `json:"subtitle,omitempty"`
+	Author        string `json:"author,omitempty"`
+	IncludeMath   bool   `json:"includeMath"`
+	IncludeTOC    bool   `json:"includeToc"`
+	Theme         string `json:"theme"` // "light" (default) or "dark"
+	CustomCSS     string `json:"customCss,omitempty"`
+	WorkspaceRoot string `json:"-"` // internal: bounds relative image inlining
+	DocumentDir   string `json:"-"` // internal: base directory of the exported Markdown file
 }
 
 // PDFOptions configures headless Edge/Chromium PDF export.
@@ -38,6 +42,8 @@ type PDFOptions struct {
 	PageSize        string `json:"pageSize,omitempty"` // "A4" (default) or "Letter"
 	BrowserOverride string `json:"browserOverride,omitempty"`
 	CustomCSS       string `json:"customCss,omitempty"`
+	WorkspaceRoot   string `json:"-"` // internal: bounds relative image inlining
+	DocumentDir     string `json:"-"` // internal: base directory of the exported Markdown file
 }
 
 // Exporter converts rendered document content to portable HTML and PDF outputs.
@@ -95,6 +101,10 @@ func (s *Service) BuildStandaloneHTML(ctx context.Context, markdown string, opts
 		katexCSS, katexJS = loadKaTeXAssets()
 	}
 
+	if opts.WorkspaceRoot != "" {
+		bodyHTML = inlineWorkspaceImages(bodyHTML, opts.WorkspaceRoot, opts.DocumentDir)
+	}
+
 	return executeDocumentTemplate(docTemplateData{
 		Title:        title,
 		Subtitle:     strings.TrimSpace(opts.Subtitle),
@@ -109,8 +119,7 @@ func (s *Service) BuildStandaloneHTML(ctx context.Context, markdown string, opts
 		HasKaTeX:     embedKaTeX && katexCSS != "" && katexJS != "",
 		KaTeXCSS:     template.CSS(katexCSS),
 		KaTeXJS:      template.JS(katexJS),
-		CustomCSS:    template.CSS(opts.CustomCSS),
-		PageTitleCSS: escapeCSSString(title),
+		CustomCSS:    template.CSS(sanitizeCustomCSS(opts.CustomCSS)),
 	})
 }
 
@@ -151,6 +160,10 @@ func (s *Service) BuildPDFHTML(ctx context.Context, markdown string, opts PDFOpt
 		katexCSS, katexJS = loadKaTeXAssets()
 	}
 
+	if opts.WorkspaceRoot != "" {
+		bodyHTML = inlineWorkspaceImages(bodyHTML, opts.WorkspaceRoot, opts.DocumentDir)
+	}
+
 	return executeDocumentTemplate(docTemplateData{
 		Title:        title,
 		Subtitle:     strings.TrimSpace(opts.Subtitle),
@@ -165,8 +178,7 @@ func (s *Service) BuildPDFHTML(ctx context.Context, markdown string, opts PDFOpt
 		HasKaTeX:     embedKaTeX && katexCSS != "" && katexJS != "",
 		KaTeXCSS:     template.CSS(katexCSS),
 		KaTeXJS:      template.JS(katexJS),
-		CustomCSS:    template.CSS(opts.CustomCSS),
-		PageTitleCSS: escapeCSSString(title),
+		CustomCSS:    template.CSS(sanitizeCustomCSS(opts.CustomCSS)),
 	})
 }
 
@@ -236,7 +248,6 @@ type docTemplateData struct {
 	KaTeXCSS     template.CSS
 	KaTeXJS      template.JS
 	CustomCSS    template.CSS
-	PageTitleCSS string
 }
 
 var standaloneTemplate = template.Must(template.New("tnotes-export").Parse(`<!doctype html>
@@ -595,7 +606,7 @@ var standaloneTemplate = template.Must(template.New("tnotes-export").Parse(`<!do
       size: {{.PageSize}};
       margin: 22mm 18mm 22mm 18mm;
       @top-left {
-        content: "{{.PageTitleCSS}}";
+        content: "{{.Title}}";
         font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
         font-size: 8.5pt;
         color: #64748b;
@@ -713,10 +724,89 @@ func executeDocumentTemplate(data docTemplateData) (string, error) {
 	return buf.String(), nil
 }
 
-func escapeCSSString(s string) string {
-	s = strings.ReplaceAll(s, `\`, `\\`)
-	s = strings.ReplaceAll(s, `"`, `\"`)
-	s = strings.ReplaceAll(s, "\n", " ")
-	s = strings.ReplaceAll(s, "\r", " ")
-	return s
+var (
+	styleCloseRe = regexp.MustCompile(`(?i)<\s*/\s*style[^>]*>?`)
+	scriptTagRe  = regexp.MustCompile(`(?i)<\s*/?\s*script[^>]*>?`)
+	imgSrcAttrRe = regexp.MustCompile(`(<img\b[^>]*?\bsrc=")([^"]+)(")`)
+)
+
+// sanitizeCustomCSS prevents untrusted `.doceditor/templates/*.css` files from breaking out of
+// `<style>` into `<script>` or injecting HTML comments.
+func sanitizeCustomCSS(css string) string {
+	if css == "" {
+		return ""
+	}
+	cleaned := styleCloseRe.ReplaceAllString(css, `/* blocked */`)
+	cleaned = scriptTagRe.ReplaceAllString(cleaned, `/* blocked */`)
+	cleaned = strings.ReplaceAll(cleaned, "<!--", "/* blocked */")
+	cleaned = strings.ReplaceAll(cleaned, "-->", "/* blocked */")
+	return cleaned
+}
+
+var inlineImageMIME = map[string]string{
+	".png":  "image/png",
+	".jpg":  "image/jpeg",
+	".jpeg": "image/jpeg",
+	".gif":  "image/gif",
+	".webp": "image/webp",
+	".avif": "image/avif",
+	".svg":  "image/svg+xml",
+}
+
+const maxInlineImageBytes = 10 << 20 // 10 MB cap per embedded image
+
+// inlineWorkspaceImages embeds workspace-contained relative `<img src="...">` files as base64 data URIs
+// so standalone HTML and network-isolated headless PDF exports render local diagrams cleanly without
+// needing `--allow-file-access-from-files`.
+func inlineWorkspaceImages(renderedHTML string, workspaceRoot string, docDir string) string {
+	realRoot, err := filepath.EvalSymlinks(workspaceRoot)
+	if err != nil {
+		return renderedHTML
+	}
+	baseDir := docDir
+	if baseDir == "" {
+		baseDir = realRoot
+	}
+
+	return imgSrcAttrRe.ReplaceAllStringFunc(renderedHTML, func(match string) string {
+		parts := imgSrcAttrRe.FindStringSubmatch(match)
+		if len(parts) < 4 {
+			return match
+		}
+		src := strings.TrimSpace(parts[2])
+		lower := strings.ToLower(src)
+		if src == "" || strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") ||
+			strings.HasPrefix(lower, "data:") || strings.HasPrefix(lower, "file:") || strings.HasPrefix(src, "//") {
+			return match
+		}
+		// Strip optional query/fragment
+		cleanSrc := src
+		if idx := strings.IndexAny(cleanSrc, "?#"); idx != -1 {
+			cleanSrc = cleanSrc[:idx]
+		}
+		mime, ok := inlineImageMIME[strings.ToLower(filepath.Ext(cleanSrc))]
+		if !ok {
+			return match
+		}
+
+		candidate := filepath.Join(baseDir, filepath.FromSlash(cleanSrc))
+		realTarget, err := filepath.EvalSymlinks(candidate)
+		if err != nil {
+			return match
+		}
+		rel, err := filepath.Rel(realRoot, realTarget)
+		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return match
+		}
+		info, err := os.Stat(realTarget)
+		if err != nil || info.IsDir() || info.Size() > maxInlineImageBytes {
+			return match
+		}
+		raw, err := os.ReadFile(realTarget)
+		if err != nil {
+			return match
+		}
+		dataURI := "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(raw)
+		return parts[1] + dataURI + parts[3]
+	})
 }

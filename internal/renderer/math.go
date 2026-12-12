@@ -57,6 +57,10 @@ func (b *mathBlockParser) Trigger() []byte {
 }
 
 func (b *mathBlockParser) Open(parent ast.Node, reader text.Reader, pc parser.Context) (ast.Node, parser.State) {
+	// Indented lines (>= 4 spaces) belong to CommonMark indented code blocks, not math blocks (BUG-04).
+	if pc.BlockIndent() >= 4 {
+		return nil, parser.NoChildren
+	}
 	line, segment := reader.PeekLine()
 	pos := pc.BlockOffset()
 	if pos < 0 || pos >= len(line) {
@@ -71,19 +75,27 @@ func (b *mathBlockParser) Open(parent ast.Node, reader text.Reader, pc parser.Co
 	afterOpen := rest[2:]
 	trimmedAfter := bytes.TrimRight(afterOpen, " \t\r\n")
 
-	// Single-line display math: $$ ... $$
+	// Single-line display math: $$ ... $$ (only when no intermediate $$ splits the line).
 	if len(trimmedAfter) >= 2 && bytes.HasSuffix(trimmedAfter, []byte("$$")) {
-		inner := bytes.TrimSpace(trimmedAfter[:len(trimmedAfter)-2])
-		node.Raw = append([]byte(nil), inner...)
+		inner := trimmedAfter[:len(trimmedAfter)-2]
+		if findClosingDoubleDollar(inner, 0) != -1 {
+			// Multiple $$...$$ expressions on one line: delegate to mathInlineParser.
+			return nil, parser.NoChildren
+		}
+		trimmedInner := bytes.TrimSpace(inner)
+		if len(trimmedInner) == 0 {
+			return nil, parser.NoChildren
+		}
+		node.Raw = append([]byte(nil), trimmedInner...)
 		reader.AdvanceToEOL()
 		node.SetAttributeString("_closed", true)
 		return node, parser.NoChildren
 	}
 
-	// Opening $$ line may optionally have math content after $$.
+	// Only open a multi-line display math block when the opening line is solely `$$` (+ optional whitespace).
+	// Lines like `$$x$$ followed by prose` must fall through to mathInlineParser instead of swallowing the document.
 	if len(trimmedAfter) > 0 {
-		node.Raw = append(node.Raw, trimmedAfter...)
-		node.Raw = append(node.Raw, '\n')
+		return nil, parser.NoChildren
 	}
 	reader.AdvanceToEOL()
 	return node, parser.NoChildren
@@ -205,6 +217,10 @@ func findClosingDoubleDollar(line []byte, start int) int {
 			i++
 			continue
 		}
+		// Never cross inline code span delimiters or newlines (BUG-04).
+		if line[i] == '`' || line[i] == '\n' {
+			return -1
+		}
 		if line[i] == '$' && line[i+1] == '$' {
 			return i
 		}
@@ -218,7 +234,8 @@ func findClosingSingleDollar(line []byte, start int) int {
 			i++
 			continue
 		}
-		if line[i] == '\n' {
+		// Never cross inline code span delimiters or newlines (BUG-04).
+		if line[i] == '`' || line[i] == '\n' {
 			return -1
 		}
 		if line[i] == '$' {

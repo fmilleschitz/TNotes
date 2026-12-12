@@ -16,4 +16,17 @@ describe('toCodeMirrorTemplate', () => {
     const input = 'price := "\\$100" // $1';
     expect(toCodeMirrorTemplate(input)).toBe('price := "$100" // ${1}');
   });
+
+  test('escapes non-numeric JS/Bash ${var} and Ruby #{expr} placeholders (BUG-12.7)', () => {
+    expect(toCodeMirrorTemplate('const msg = `Hello ${user}!`; // ${1:note}')).toBe(
+      'const msg = `Hello $\\{user}!`; // ${1:note}'
+    );
+    expect(toCodeMirrorTemplate('echo "${HOME}" && #{expr}')).toBe(
+      'echo "$\\{HOME}" && #\\{expr}'
+    );
+  });
+
+  test('preserves escaped backslash before tab stop (BUG-12.7)', () => {
+    expect(toCodeMirrorTemplate('path := "\\\\$1"')).toBe('path := "\\\\${1}"');
+  });
 });

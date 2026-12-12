@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -24,17 +25,40 @@ func main() {
 		return
 	}
 
-	listenAddr := flag.String("listen", envOr("LISTEN_ADDR", ":8090"), "HTTP listen address")
+	listenAddr := flag.String("listen", os.Getenv("LISTEN_ADDR"), "HTTP listen address (default 127.0.0.1:8090 in --memory mode, :8090 in production)")
 	databaseURL := flag.String("db", os.Getenv("DATABASE_URL"), "PostgreSQL connection DSN (postgres://...)")
-	adminToken := flag.String("admin-token", os.Getenv("ADMIN_TOKEN"), "Bearer token protecting /api/* admin routes")
-	privKeyB64 := flag.String("private-key", os.Getenv("LICENSE_PRIVATE_KEY"), "Base64 Ed25519 private key for signing licenses")
+	adminToken := flag.String("admin-token", os.Getenv("ADMIN_TOKEN"), "Bearer token protecting /api/* admin routes (required in PostgreSQL mode)")
+	privKeyB64 := flag.String("private-key", os.Getenv("LICENSE_PRIVATE_KEY"), "Base64 Ed25519 private key for signing licenses (required in PostgreSQL mode)")
 	useMemory := flag.Bool("memory", false, "Use in-memory store instead of PostgreSQL (dev/demo only)")
 	flag.Parse()
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	privKey := resolveSigningKey(*privKeyB64)
+	addr := strings.TrimSpace(*listenAddr)
+	token := strings.TrimSpace(*adminToken)
+	keyB64 := strings.TrimSpace(*privKeyB64)
+
+	if !*useMemory {
+		if token == "" {
+			log.Fatal("ADMIN_TOKEN (or -admin-token) is required in PostgreSQL production mode")
+		}
+		if keyB64 == "" {
+			log.Fatal("LICENSE_PRIVATE_KEY (or -private-key) is required in PostgreSQL production mode (run `license-server keygen`)")
+		}
+		if addr == "" {
+			addr = ":8090"
+		}
+	} else {
+		if addr == "" {
+			addr = "127.0.0.1:8090"
+		}
+		if token == "" {
+			log.Println("WARNING: ADMIN_TOKEN is not set in --memory dev mode; /api/* endpoints are unauthenticated on " + addr)
+		}
+	}
+
+	privKey := resolveSigningKey(keyB64)
 
 	var (
 		store licenseportal.Store
@@ -55,19 +79,19 @@ func main() {
 		log.Fatalf("database migration failed: %v", err)
 	}
 
-	handler, err := licenseportal.NewServer(store, privKey, *adminToken)
+	handler, err := licenseportal.NewServer(store, privKey, token)
 	if err != nil {
 		log.Fatalf("create license server: %v", err)
 	}
 
 	httpSrv := &http.Server{
-		Addr:              *listenAddr,
+		Addr:              addr,
 		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
 	go func() {
-		log.Printf("TNotes Enterprise License Portal listening on http://localhost%s", *listenAddr)
+		log.Printf("TNotes Enterprise License Portal listening on http://%s", displayAddr(addr))
 		if err := httpSrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			log.Fatalf("server error: %v", err)
 		}
@@ -109,9 +133,9 @@ func runKeygen() {
 	fmt.Printf("wails build -clean -platform windows/amd64 -nsis -ldflags \"-X github.com/fmilleschitz/TNotes/internal/license.DefaultPublicKeyBase64=%s\"\n", pubB64)
 }
 
-func envOr(key, fallback string) string {
-	if v := os.Getenv(key); v != "" {
-		return v
+func displayAddr(addr string) string {
+	if strings.HasPrefix(addr, ":") {
+		return "localhost" + addr
 	}
-	return fallback
+	return addr
 }

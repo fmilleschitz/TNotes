@@ -139,6 +139,30 @@ func (t *lineNumberTransformer) Transform(doc *ast.Document, reader text.Reader,
 		}
 		return ast.WalkContinue, nil
 	})
+
+	// Pass 3 (pre-order): annotate remaining line-less block nodes (e.g. ThematicBreak <hr>,
+	// empty headings, empty fenced code blocks) monotonically from the preceding block's line (BUG-12.6).
+	lastLine := 1
+	_ = ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
+		if !entering || n.Type() != ast.TypeBlock || n.Kind() == ast.KindDocument {
+			return ast.WalkContinue, nil
+		}
+		if val, exists := n.AttributeString("data-line"); exists {
+			if b, ok := val.([]byte); ok {
+				if parsed, err := strconv.Atoi(string(b)); err == nil && parsed > 0 {
+					lastLine = parsed
+				}
+			}
+			return ast.WalkContinue, nil
+		}
+		inferred := lastLine
+		if inferred < len(lineStarts) && n.PreviousSibling() != nil {
+			inferred++
+		}
+		n.SetAttributeString("data-line", []byte(strconv.Itoa(inferred)))
+		lastLine = inferred
+		return ast.WalkContinue, nil
+	})
 }
 
 func computeLineStarts(src []byte) []int {

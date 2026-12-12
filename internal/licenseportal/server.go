@@ -112,6 +112,8 @@ func (s *Server) handleCreateOrg(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid JSON payload: "+err.Error(), http.StatusBadRequest)
 		return
 	}
+	// Always server-generate organization IDs; ignore caller-supplied IDs (SEC-05).
+	req.ID = ""
 	created, err := s.store.CreateOrg(r.Context(), req)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
@@ -202,7 +204,7 @@ func (s *Server) handleDownloadOrgLicense(w http.ResponseWriter, r *http.Request
 	}
 
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s.tnotes-license"`, org.ID))
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s.tnotes-license"`, sanitizeDownloadName(org.ID)))
 	_, _ = w.Write(signed)
 }
 
@@ -245,8 +247,21 @@ func (s *Server) handleDownloadSeatLicense(w http.ResponseWriter, r *http.Reques
 	}
 
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s.tnotes-license"`, seat.ID))
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s.tnotes-license"`, sanitizeDownloadName(seat.ID)))
 	_, _ = w.Write(signed)
+}
+
+func sanitizeDownloadName(raw string) string {
+	var b strings.Builder
+	for _, r := range raw {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' {
+			b.WriteRune(r)
+		}
+	}
+	if b.Len() == 0 {
+		return "license"
+	}
+	return b.String()
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

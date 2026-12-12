@@ -15,6 +15,7 @@
     onRefresh: () => void;
     onCreateFile: (relPath: string) => Promise<void>;
     onCreateFolder: (relPath: string) => Promise<void>;
+    onRenamePath: (oldPath: string, newPath: string) => Promise<void>;
     onDeletePath: (path: string, isDir: boolean) => Promise<void>;
   }
 
@@ -31,6 +32,7 @@
     onRefresh,
     onCreateFile,
     onCreateFolder,
+    onRenamePath,
     onDeletePath,
   }: Props = $props();
 
@@ -194,6 +196,7 @@
           {onToggleDir}
           {onOpenFile}
           onCreateFileIn={(dir) => startCreate('file', dir)}
+          {onRenamePath}
           onDeletePath={(path, isDir) => {
             void onDeletePath(path, isDir);
           }}

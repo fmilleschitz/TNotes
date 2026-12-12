@@ -16,6 +16,7 @@
     onRemoveLicense: () => Promise<void>;
     onCheckUpdates: (manifestUrl: string) => Promise<UpdateCheckResult>;
     onDownloadUpdate: (manifestUrl: string) => Promise<UpdateDownloadResult>;
+    onLaunchUpdate: (filePath: string) => Promise<void>;
     onClose: () => void;
   }
 
@@ -29,6 +30,7 @@
     onRemoveLicense,
     onCheckUpdates,
     onDownloadUpdate,
+    onLaunchUpdate,
     onClose,
   }: Props = $props();
 
@@ -94,6 +96,28 @@
       updateError = err instanceof Error ? err.message : String(err);
     } finally {
       updateBusy = false;
+    }
+  }
+
+  $effect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
+
+  async function handleLaunch() {
+    if (!downloadResult) return;
+    updateError = '';
+    try {
+      await onLaunchUpdate(downloadResult.filePath);
+    } catch (err) {
+      updateError = err instanceof Error ? err.message : String(err);
     }
   }
 
@@ -294,6 +318,11 @@
             <div class="ok-box">
               <strong>✓ SHA-256 Verified!</strong>
               <div class="mono small-path">Saved to: {downloadResult.filePath}</div>
+              <div class="actions-row" style="margin-top: 6px;">
+                <button type="button" class="btn primary" onclick={() => void handleLaunch()}>
+                  Launch Installer / Open Folder
+                </button>
+              </div>
             </div>
           {/if}
         {/if}

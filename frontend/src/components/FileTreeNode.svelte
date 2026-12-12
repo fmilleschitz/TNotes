@@ -11,6 +11,7 @@
     onToggleDir: (path: string) => void;
     onOpenFile: (path: string) => void;
     onCreateFileIn: (dirPath: string) => void;
+    onRenamePath: (oldPath: string, newPath: string) => Promise<void>;
     onDeletePath: (path: string, isDir: boolean) => void;
   }
 
@@ -23,8 +24,38 @@
     onToggleDir,
     onOpenFile,
     onCreateFileIn,
+    onRenamePath,
     onDeletePath,
   }: Props = $props();
+
+  let renaming = $state(false);
+  let renameValue = $state('');
+  let renameInputEl: HTMLInputElement | undefined = $state();
+
+  function startRename() {
+    renaming = true;
+    renameValue = node.name;
+    queueMicrotask(() => {
+      renameInputEl?.focus();
+      const dot = renameValue.lastIndexOf('.');
+      if (!node.isDir && dot > 0) {
+        renameInputEl?.setSelectionRange(0, dot);
+      } else {
+        renameInputEl?.select();
+      }
+    });
+  }
+
+  async function submitRename() {
+    const trimmed = renameValue.trim();
+    renaming = false;
+    if (!trimmed || trimmed === node.name || trimmed.includes('/') || trimmed.includes('\\')) {
+      return;
+    }
+    const parent = node.path.includes('/') ? node.path.slice(0, node.path.lastIndexOf('/')) : '';
+    const nextPath = parent ? `${parent}/${trimmed}` : trimmed;
+    await onRenamePath(node.path, nextPath);
+  }
 
   let isExpanded = $derived(node.isDir && expandedDirs.has(node.path));
   let isActive = $derived(!node.isDir && activePath === node.path);
@@ -84,6 +115,12 @@
     title={node.path}
     onclick={handleClick}
     onkeydown={(e) => {
+      if (renaming) return;
+      if (e.key === 'F2') {
+        e.preventDefault();
+        startRename();
+        return;
+      }
       if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault();
         handleClick();
@@ -98,38 +135,74 @@
       <span class="file-badge" style={`color: ${badge.color}`}>{badge.text}</span>
     {/if}
 
-    <span class="node-name">{node.name}</span>
+    {#if renaming}
+      <input
+        bind:this={renameInputEl}
+        bind:value={renameValue}
+        class="rename-input"
+        onclick={(e) => e.stopPropagation()}
+        onkeydown={(e) => {
+          e.stopPropagation();
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            void submitRename();
+          } else if (e.key === 'Escape') {
+            e.preventDefault();
+            renaming = false;
+          }
+        }}
+        onblur={() => {
+          if (renaming) void submitRename();
+        }}
+      />
+    {:else}
+      <span class="node-name">{node.name}</span>
 
-    {#if isDirty}
-      <span class="dirty-indicator" title="Unsaved changes">●</span>
-    {/if}
+      {#if isDirty}
+        <span class="dirty-indicator" title="Unsaved changes">●</span>
+      {/if}
 
-    <span class="row-actions">
-      {#if node.isDir}
+      <span class="row-actions">
+        {#if node.isDir}
+          <button
+            type="button"
+            class="row-action-btn"
+            title={`New file in ${node.name}`}
+            onclick={(e) => {
+              e.stopPropagation();
+              onCreateFileIn(node.path);
+            }}
+          >
+            +
+          </button>
+        {/if}
         <button
           type="button"
           class="row-action-btn"
-          title={`New file in ${node.name}`}
+          title={`Rename ${node.name} (F2)`}
           onclick={(e) => {
             e.stopPropagation();
-            onCreateFileIn(node.path);
+            startRename();
           }}
         >
-          +
+          ✎
         </button>
-      {/if}
-      <button
-        type="button"
-        class="row-action-btn danger"
-        title={`Delete ${node.name}`}
-        onclick={(e) => {
-          e.stopPropagation();
-          onDeletePath(node.path, node.isDir);
-        }}
-      >
-        ×
-      </button>
-    </span>
+        <button
+          type="button"
+          class="row-action-btn danger"
+          title={`Delete ${node.name}`}
+          onclick={(e) => {
+            e.stopPropagation();
+            const kind = node.isDir ? 'folder and all its contents' : 'file';
+            if (window.confirm(`Permanently delete ${kind} "${node.path}"?`)) {
+              onDeletePath(node.path, node.isDir);
+            }
+          }}
+        >
+          ×
+        </button>
+      </span>
+    {/if}
   </div>
 
   {#if node.isDir && isExpanded && node.children && node.children.length > 0}
@@ -144,6 +217,7 @@
           {onToggleDir}
           {onOpenFile}
           {onCreateFileIn}
+          {onRenamePath}
           {onDeletePath}
         />
       {/each}
@@ -218,6 +292,19 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  .rename-input {
+    flex: 1;
+    min-width: 0;
+    height: 21px;
+    background: var(--bg-app);
+    border: 1px solid var(--accent);
+    border-radius: 3px;
+    padding: 0 5px;
+    font-size: 12px;
+    color: var(--text-primary);
+    outline: none;
   }
 
   .dirty-indicator {

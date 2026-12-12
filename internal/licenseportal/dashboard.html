@@ -160,6 +160,7 @@
         }
         for (const o of orgs) {
           const div = document.createElement('div');
+          div.dataset.orgId = o.id;
           div.className = 'org-item' + (selectedOrg && selectedOrg.id === o.id ? ' active' : '');
           div.onclick = () => selectOrg(o);
           div.innerHTML =
@@ -197,7 +198,9 @@
       selectedOrg = org;
       document.getElementById('seatCard').style.display = 'block';
       document.getElementById('seatTitle').textContent = 'Seats — ' + org.name;
-      await loadOrgs();
+      for (const el of document.querySelectorAll('#orgList .org-item')) {
+        el.classList.toggle('active', el.dataset.orgId === org.id);
+      }
       await loadSeats();
     }
 

@@ -27,6 +27,25 @@ func TestResolveWorkspacePath_Security(t *testing.T) {
 			t.Errorf("expected %q to be rejected, but succeeded", p)
 		}
 	}
+
+	// SEC-04: Symlink pointing outside workspace must be rejected!
+	outsideDir := t.TempDir()
+	outsideFile := filepath.Join(outsideDir, "secret.txt")
+	if err := os.WriteFile(outsideFile, []byte("secret"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	symlinkFile := filepath.Join(root, "escape-link.md")
+	if err := os.Symlink(outsideFile, symlinkFile); err == nil {
+		if _, err := resolveWorkspacePath(root, "escape-link.md"); err == nil {
+			t.Errorf("expected file symlink escaping workspace to be rejected")
+		}
+	}
+	symlinkDir := filepath.Join(root, "escape-dir")
+	if err := os.Symlink(outsideDir, symlinkDir); err == nil {
+		if _, err := resolveWorkspacePath(root, "escape-dir/new.md"); err == nil {
+			t.Errorf("expected directory symlink escaping workspace to be rejected for new file")
+		}
+	}
 }
 
 func TestAppWorkspaceFileOperations(t *testing.T) {
@@ -73,8 +92,12 @@ func TestAppWorkspaceFileOperations(t *testing.T) {
 		t.Fatalf("unexpected created FileNode: %+v", created)
 	}
 
-	if err := application.SaveFile("docs/intro.md", "# Hello TNotes\n"); err != nil {
+	savedFile, err := application.SaveFile("docs/intro.md", "# Hello TNotes\n")
+	if err != nil {
 		t.Fatalf("SaveFile failed: %v", err)
+	}
+	if savedFile.Content != "# Hello TNotes\n" || savedFile.Path != "docs/intro.md" {
+		t.Fatalf("unexpected SaveFile return: %+v", savedFile)
 	}
 
 	content, err := application.ReadFile("docs/intro.md")
@@ -87,6 +110,16 @@ func TestAppWorkspaceFileOperations(t *testing.T) {
 
 	if err := application.RenamePath("docs/intro.md", "docs/overview.md"); err != nil {
 		t.Fatalf("RenamePath failed: %v", err)
+	}
+	// BUG-09.3: Renaming onto an existing distinct file must fail instead of silently clobbering it.
+	if _, err := application.CreateFile("docs/other.md"); err != nil {
+		t.Fatalf("CreateFile other.md failed: %v", err)
+	}
+	if err := application.RenamePath("docs/other.md", "docs/overview.md"); err == nil {
+		t.Fatalf("expected RenamePath to reject clobbering existing destination")
+	}
+	if err := application.DeletePath("docs/other.md"); err != nil {
+		t.Fatalf("cleanup other.md failed: %v", err)
 	}
 	if _, err := application.ReadFile("docs/overview.md"); err != nil {
 		t.Fatalf("ReadFile after rename failed: %v", err)
@@ -208,12 +241,12 @@ func TestAppMilestone2_SnippetsNotesAndHTMLExport(t *testing.T) {
 
 	// Standalone HTML Export
 	outHTML := filepath.Join(root, "out.html")
-	if err := application.ExportHTMLToPath(outHTML, "# Doc\n\n$x^2$", HTMLExportOptions{
+	if err := application.exportHTMLToPath(outHTML, "# Doc\n\n$x^2$", HTMLExportOptions{
 		IncludeMath: true,
 		IncludeTOC:  true,
 		Theme:       "light",
 	}); err != nil {
-		t.Fatalf("ExportHTMLToPath failed: %v", err)
+		t.Fatalf("exportHTMLToPath failed: %v", err)
 	}
 	if _, err := os.Stat(outHTML); err != nil {
 		t.Fatalf("expected exported HTML file at %q: %v", outHTML, err)
@@ -240,8 +273,12 @@ func TestAppMilestone3_TeamWorkspaceAndFormattingOnSave(t *testing.T) {
 	}
 
 	// SaveFile should apply TrimTrailingWhitespace & InsertFinalNewline when .doceditor is active.
-	if err := application.SaveFile("clean.md", "# Hello   \nWorld\t"); err != nil {
+	savedClean, err := application.SaveFile("clean.md", "# Hello   \nWorld\t")
+	if err != nil {
 		t.Fatalf("SaveFile failed: %v", err)
+	}
+	if savedClean.Content != "# Hello\nWorld\n" {
+		t.Fatalf("expected formatted SaveFile content, got %q", savedClean.Content)
 	}
 	readBack, err := application.ReadFile("clean.md")
 	if err != nil {
@@ -253,8 +290,8 @@ func TestAppMilestone3_TeamWorkspaceAndFormattingOnSave(t *testing.T) {
 
 	// ExportHTML should automatically embed `.doceditor/templates/team-print.css`.
 	outHTML := filepath.Join(root, "team.html")
-	if err := application.ExportHTMLToPath(outHTML, "# Team Doc", HTMLExportOptions{Theme: "light"}); err != nil {
-		t.Fatalf("ExportHTMLToPath failed: %v", err)
+	if err := application.exportHTMLToPath(outHTML, "# Team Doc", HTMLExportOptions{Theme: "light"}); err != nil {
+		t.Fatalf("exportHTMLToPath failed: %v", err)
 	}
 	htmlBytes, err := os.ReadFile(outHTML)
 	if err != nil {

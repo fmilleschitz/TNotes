@@ -6,6 +6,7 @@ import {app} from '../models';
 import {license} from '../models';
 import {workspace} from '../models';
 import {snippets} from '../models';
+import {http} from '../models';
 
 export function AddReviewComment(arg1:number,arg2:string,arg3:number,arg4:string):Promise<git.ReviewComment>;
 
@@ -29,11 +30,7 @@ export function DownloadVerifiedUpdate(arg1:string):Promise<updater.DownloadResu
 
 export function ExportHTMLDialog(arg1:string,arg2:string,arg3:app.HTMLExportOptions):Promise<string>;
 
-export function ExportHTMLToPath(arg1:string,arg2:string,arg3:app.HTMLExportOptions):Promise<void>;
-
 export function ExportPDFDialog(arg1:string,arg2:string,arg3:app.PDFExportOptions):Promise<string>;
-
-export function ExportPDFToPath(arg1:string,arg2:string,arg3:app.PDFExportOptions):Promise<void>;
 
 export function GetAppVersion():Promise<app.AppVersionInfo>;
 
@@ -42,6 +39,8 @@ export function GetFileTree():Promise<Array<app.FileNode>>;
 export function GetLicenseStatus():Promise<license.Status>;
 
 export function GetReviewRemote():Promise<git.RemoteInfo>;
+
+export function GetStartupWarnings():Promise<Array<string>>;
 
 export function GetTeamConfig():Promise<workspace.TeamConfig>;
 
@@ -75,11 +74,15 @@ export function GitUnstageAll():Promise<void>;
 
 export function GitUnstageFile(arg1:string):Promise<void>;
 
+export function HasLicenseFeature(arg1:string):Promise<boolean>;
+
 export function ImportLicenseDialog():Promise<license.Status>;
 
 export function InitTeamWorkspace(arg1:string):Promise<workspace.TeamConfig>;
 
 export function InstallLicenseText(arg1:string):Promise<license.Status>;
+
+export function LaunchVerifiedUpdate(arg1:string):Promise<void>;
 
 export function ListCodeNoteTags():Promise<Array<snippets.TagCount>>;
 
@@ -88,6 +91,8 @@ export function ListPullRequests(arg1:string):Promise<Array<git.PullRequest>>;
 export function ListReviewComments(arg1:number):Promise<Array<git.ReviewComment>>;
 
 export function ListSnippets():Promise<Array<snippets.Snippet>>;
+
+export function OpenExternalURL(arg1:string):Promise<void>;
 
 export function OpenWorkspace(arg1:string):Promise<app.WorkspaceInfo>;
 
@@ -105,7 +110,7 @@ export function RenderMarkdown(arg1:string):Promise<string>;
 
 export function SaveCodeNote(arg1:snippets.CodeNote):Promise<snippets.CodeNote>;
 
-export function SaveFile(arg1:string,arg2:string):Promise<void>;
+export function SaveFile(arg1:string,arg2:string):Promise<app.FileContent>;
 
 export function SaveReviewToken(arg1:string,arg2:string):Promise<void>;
 
@@ -115,4 +120,8 @@ export function SaveTeamConfig(arg1:workspace.TeamConfig):Promise<workspace.Team
 
 export function SearchCodeNotes(arg1:string,arg2:string,arg3:string):Promise<Array<snippets.CodeNote>>;
 
+export function SetHasDirtyTabs(arg1:boolean):Promise<void>;
+
 export function TogglePinCodeNote(arg1:string):Promise<snippets.CodeNote>;
+
+export function WorkspaceAssetHandler():Promise<http.Handler>;

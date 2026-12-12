@@ -252,3 +252,93 @@ func TestReviewClient_GitHubAndGitLabAPI(t *testing.T) {
 		t.Fatalf("GitLab ListReviewComments failed: err=%v comments=%+v", err, glComments)
 	}
 }
+
+func TestParseRemoteURL_SecurityAndTokenHostScoping(t *testing.T) {
+	// Reject non-HTTPS non-loopback APIBaseURL override (SEC-01).
+	if _, err := ParseRemoteURL("https://github.com/acme/docs.git", "github", "http://evil.example/api"); err == nil {
+		t.Fatal("expected non-HTTPS remote override to be rejected")
+	}
+
+	// Cross-host HTTPS override must flag CrossHostOverride and set APIHost to override host.
+	info, err := ParseRemoteURL("https://github.com/acme/docs.git", "github", "https://evil.example/api")
+	if err != nil {
+		t.Fatalf("unexpected error for HTTPS override: %v", err)
+	}
+	if !info.CrossHostOverride || info.APIHost != "evil.example" {
+		t.Fatalf("expected CrossHostOverride=true and APIHost=evil.example, got %+v", info)
+	}
+
+	// TokenStore must NOT leak github.com token or GITHUB_TOKEN env var to evil.example!
+	t.Setenv("GITHUB_TOKEN", "ghp_secret_env_token")
+	store := NewTokenStore(filepath.Join(t.TempDir(), "tokens.json"))
+	if err := store.Set("github.com", "ghp_saved_token"); err != nil {
+		t.Fatal(err)
+	}
+	if leaked := store.Get("evil.example", ProviderGitHub); leaked != "" {
+		t.Fatalf("token leaked to unrelated host evil.example: %q", leaked)
+	}
+	if got := store.Get("api.github.com", ProviderGitHub); got != "ghp_saved_token" {
+		t.Fatalf("expected api.github.com to resolve github.com token, got %q", got)
+	}
+}
+
+func TestRunner_PorcelainV2Z_UTF8SpacesAndSubdirRepo(t *testing.T) {
+	if !Available() {
+		t.Skip("git binary not installed")
+	}
+	ctx := context.Background()
+	repoDir := t.TempDir()
+	runCmd := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = repoDir
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v failed: %v\n%s", args, err, string(out))
+		}
+	}
+	runCmd("init", "-b", "main")
+	runCmd("config", "user.name", "Tester")
+	runCmd("config", "user.email", "tester@tnotes.local")
+
+	subDir := filepath.Join(repoDir, "docs")
+	if err := os.MkdirAll(subDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	utf8File := filepath.Join(subDir, "Übung Datei.md")
+	if err := os.WriteFile(utf8File, []byte("# Übung\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	runner := NewRunner()
+	// Run Summary from subdirectory (BUG-07) and verify unquoted UTF-8 path (BUG-06).
+	sum, err := runner.Summary(ctx, subDir)
+	if err != nil {
+		t.Fatalf("Summary from subdir failed: %v", err)
+	}
+	if len(sum.Files) != 1 || sum.Files[0].Path != "docs/Übung Datei.md" {
+		t.Fatalf("expected unquoted UTF-8 repo path, got %+v", sum.Files)
+	}
+
+	// Stage, commit, modify, and diff from subdirectory using repo-relative path!
+	if err := runner.StageFile(ctx, subDir, sum.Files[0].Path); err != nil {
+		t.Fatalf("StageFile from subdir failed: %v", err)
+	}
+	if _, err := runner.Commit(ctx, subDir, "add umlaut file"); err != nil {
+		t.Fatalf("Commit from subdir failed: %v", err)
+	}
+	if err := os.WriteFile(utf8File, []byte("# Übung updated\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	diff, err := runner.FileDiffContents(ctx, subDir, "docs/Übung Datei.md", false)
+	if err != nil {
+		t.Fatalf("FileDiffContents from subdir failed: %v", err)
+	}
+	if diff.Original != "# Übung\n" || diff.Modified != "# Übung updated\n" {
+		t.Fatalf("unexpected diff: %+v", diff)
+	}
+
+	// SEC-04: Reject path traversal in FileDiffContents.
+	if _, err := runner.FileDiffContents(ctx, subDir, "../outside.txt", false); err == nil {
+		t.Fatal("expected traversal path in FileDiffContents to be rejected")
+	}
+}

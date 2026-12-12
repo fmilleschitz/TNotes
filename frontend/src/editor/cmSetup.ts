@@ -1,6 +1,7 @@
 import {
   EditorState,
   type Extension,
+  type StateEffect,
   Compartment,
 } from '@codemirror/state';
 import {
@@ -25,6 +26,7 @@ import {
   HighlightStyle,
   syntaxHighlighting,
   indentOnInput,
+  indentUnit,
   bracketMatching,
   foldGutter,
   foldKeymap,
@@ -40,123 +42,127 @@ import {
 } from '@codemirror/autocomplete';
 import { tags } from '@lezer/highlight';
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
-import { go } from '@codemirror/lang-go';
-import { javascript } from '@codemirror/lang-javascript';
-import { python } from '@codemirror/lang-python';
-import { rust } from '@codemirror/lang-rust';
-import { java } from '@codemirror/lang-java';
-import { cpp } from '@codemirror/lang-cpp';
-import { sql } from '@codemirror/lang-sql';
-import { json } from '@codemirror/lang-json';
-import { html } from '@codemirror/lang-html';
-import { css } from '@codemirror/lang-css';
-import { yaml } from '@codemirror/lang-yaml';
 import type { CursorMetrics, FormattingRules, Snippet } from '../lib/types';
 import { createSnippetCompletionSource } from './snippets';
 import { reviewCommentsExtension } from './reviewComments';
 
+// Shared Compartments allow live reconfiguration of formatting rules & lazy language grammars (BUG-08, OPT-06.1).
+export const languageCompartment = new Compartment();
+export const tabSizeCompartment = new Compartment();
+export const indentUnitCompartment = new Compartment();
+export const lineWrapCompartment = new Compartment();
+
 /**
- * Lezer language registry for Markdown fenced code blocks and standalone code files.
- * Covers C/C++, Go, JS/TS, Python, Java, Rust, SQL, and Markdown,
- * plus common documentation formats (JSON, HTML, CSS, YAML).
+ * Lazy-loaded Lezer language registry for Markdown fenced code blocks and standalone code files (OPT-06.1).
+ * Grammars are code-split into separate async chunks and fetched only when a language is opened or fenced.
  */
 export const codeLanguageDescriptions: LanguageDescription[] = [
   LanguageDescription.of({
     name: 'Go',
     alias: ['go', 'golang'],
     extensions: ['go'],
-    support: go(),
+    load: () => import('@codemirror/lang-go').then((m) => m.go()),
   }),
   LanguageDescription.of({
     name: 'JavaScript',
     alias: ['js', 'javascript', 'jsx', 'mjs', 'cjs'],
     extensions: ['js', 'jsx', 'mjs', 'cjs'],
-    support: javascript({ jsx: true }),
+    load: () => import('@codemirror/lang-javascript').then((m) => m.javascript({ jsx: true })),
   }),
   LanguageDescription.of({
     name: 'TypeScript',
     alias: ['ts', 'typescript', 'tsx', 'mts'],
     extensions: ['ts', 'tsx', 'mts'],
-    support: javascript({ typescript: true, jsx: true }),
+    load: () => import('@codemirror/lang-javascript').then((m) => m.javascript({ typescript: true, jsx: true })),
   }),
   LanguageDescription.of({
     name: 'Python',
     alias: ['py', 'python', 'python3'],
     extensions: ['py'],
-    support: python(),
+    load: () => import('@codemirror/lang-python').then((m) => m.python()),
   }),
   LanguageDescription.of({
     name: 'Rust',
     alias: ['rs', 'rust'],
     extensions: ['rs'],
-    support: rust(),
+    load: () => import('@codemirror/lang-rust').then((m) => m.rust()),
   }),
   LanguageDescription.of({
     name: 'Java',
     alias: ['java'],
     extensions: ['java'],
-    support: java(),
+    load: () => import('@codemirror/lang-java').then((m) => m.java()),
   }),
   LanguageDescription.of({
     name: 'C/C++',
     alias: ['c', 'h', 'cpp', 'c++', 'cc', 'cxx', 'hpp'],
     extensions: ['c', 'h', 'cpp', 'cc', 'cxx', 'hpp'],
-    support: cpp(),
+    load: () => import('@codemirror/lang-cpp').then((m) => m.cpp()),
   }),
   LanguageDescription.of({
     name: 'SQL',
     alias: ['sql', 'sqlite', 'postgres', 'postgresql', 'mysql'],
     extensions: ['sql'],
-    support: sql(),
+    load: () => import('@codemirror/lang-sql').then((m) => m.sql()),
   }),
   LanguageDescription.of({
     name: 'JSON',
     alias: ['json', 'jsonc'],
     extensions: ['json'],
-    support: json(),
+    load: () => import('@codemirror/lang-json').then((m) => m.json()),
   }),
   LanguageDescription.of({
     name: 'HTML',
     alias: ['html', 'htm', 'xml', 'svg', 'svelte'],
     extensions: ['html', 'htm', 'xml', 'svg', 'svelte'],
-    support: html(),
+    load: () => import('@codemirror/lang-html').then((m) => m.html()),
   }),
   LanguageDescription.of({
     name: 'CSS',
     alias: ['css', 'scss'],
     extensions: ['css'],
-    support: css(),
+    load: () => import('@codemirror/lang-css').then((m) => m.css()),
   }),
   LanguageDescription.of({
     name: 'YAML',
     alias: ['yaml', 'yml'],
     extensions: ['yaml', 'yml'],
-    support: yaml(),
+    load: () => import('@codemirror/lang-yaml').then((m) => m.yaml()),
   }),
 ];
 
-export function languageExtensionForFile(filePath: string): Extension {
+function isMarkdownExt(ext: string): boolean {
+  return !ext || ext === 'md' || ext === 'markdown' || ext === 'mdown' || ext === 'mkd' || ext === 'mdx';
+}
+
+export function matchCodeLanguageForFile(filePath: string): LanguageDescription | null {
   const lower = filePath.toLowerCase();
   const ext = lower.includes('.') ? lower.slice(lower.lastIndexOf('.') + 1) : '';
-
-  if (!ext || ext === 'md' || ext === 'markdown' || ext === 'mdown' || ext === 'mkd' || ext === 'mdx') {
-    return markdown({
-      base: markdownLanguage,
-      codeLanguages: codeLanguageDescriptions,
-    });
-  }
-
-  const matched = codeLanguageDescriptions.find(
-    (desc) => desc.extensions.includes(ext) || desc.alias.includes(ext)
+  if (isMarkdownExt(ext)) return null;
+  return (
+    codeLanguageDescriptions.find(
+      (desc) => desc.extensions.includes(ext) || desc.alias.includes(ext)
+    ) ?? null
   );
-  if (matched?.support) {
-    return matched.support;
-  }
+}
 
+export function languageExtensionForFile(filePath: string): Extension {
+  const matched = matchCodeLanguageForFile(filePath);
+  if (matched) {
+    // Use already-loaded grammar synchronously if cached; otherwise EditorPane loads it asynchronously.
+    return matched.support ?? [];
+  }
   return markdown({
     base: markdownLanguage,
     codeLanguages: codeLanguageDescriptions,
   });
+}
+
+export async function loadLanguageForFile(filePath: string): Promise<Extension | null> {
+  const matched = matchCodeLanguageForFile(filePath);
+  if (!matched) return null;
+  if (matched.support) return matched.support;
+  return matched.load();
 }
 
 export function languageLabelForFile(filePath: string): string {
@@ -276,19 +282,72 @@ export interface EditorCallbacks {
   formatting?: FormattingRules;
 }
 
-export function computeCursorMetrics(state: EditorState): CursorMetrics {
+/**
+ * Counts whitespace-delimited words directly over CodeMirror's B-tree Text chunks
+ * with zero full-document string or array allocations (OPT-01).
+ */
+export function countWordsInDoc(doc: EditorState['doc']): number {
+  let words = 0;
+  let inWord = false;
+  const iter = doc.iter();
+  while (!iter.next().done) {
+    const chunk = iter.value;
+    for (let i = 0; i < chunk.length; i++) {
+      const code = chunk.charCodeAt(i);
+      const isSpace =
+        code === 32 || code === 9 || code === 10 || code === 13 || code === 12 || code === 11 || code === 160;
+      if (isSpace) {
+        inWord = false;
+      } else if (!inWord) {
+        inWord = true;
+        words++;
+      }
+    }
+  }
+  return words;
+}
+
+/**
+ * O(1) cursor & document size metrics (avoids full doc serialization on every cursor move, OPT-01).
+ */
+export function computeFastCursorMetrics(state: EditorState, wordCount: number): CursorMetrics {
   const head = state.selection.main.head;
   const line = state.doc.lineAt(head);
-  const text = state.doc.toString();
-  const trimmed = text.trim();
-  const wordCount = trimmed ? trimmed.split(/\s+/).length : 0;
   return {
     line: line.number,
     col: head - line.from + 1,
     lineCount: state.doc.lines,
     wordCount,
-    charCount: text.length,
+    charCount: state.doc.length,
   };
+}
+
+export function computeCursorMetrics(state: EditorState): CursorMetrics {
+  return computeFastCursorMetrics(state, countWordsInDoc(state.doc));
+}
+
+function resolveFormattingValues(formatting?: FormattingRules): {
+  tabSize: number;
+  indentStr: string;
+  lineWrapping: boolean;
+} {
+  const tabSize = Math.max(1, Math.min(8, formatting?.tabSize ?? 2));
+  const insertSpaces = formatting?.insertSpaces ?? true;
+  const lineWrapping = formatting?.lineWrapping ?? true;
+  return {
+    tabSize,
+    indentStr: insertSpaces ? ' '.repeat(tabSize) : '\t',
+    lineWrapping,
+  };
+}
+
+export function reconfigureFormattingEffects(formatting?: FormattingRules): StateEffect<unknown>[] {
+  const { tabSize, indentStr, lineWrapping } = resolveFormattingValues(formatting);
+  return [
+    tabSizeCompartment.reconfigure(EditorState.tabSize.of(tabSize)),
+    indentUnitCompartment.reconfigure(indentUnit.of(indentStr)),
+    lineWrapCompartment.reconfigure(lineWrapping ? EditorView.lineWrapping : []),
+  ];
 }
 
 export function createEditorState(
@@ -296,10 +355,12 @@ export function createEditorState(
   filePath: string,
   callbacks: EditorCallbacks
 ): EditorState {
-  const languageCompartment = new Compartment();
   const snippetSource = createSnippetCompletionSource(callbacks.getSnippets, () => filePath);
-  const tabSize = callbacks.formatting?.tabSize ?? 2;
-  const lineWrapping = callbacks.formatting?.lineWrapping ?? true;
+  const { tabSize, indentStr, lineWrapping } = resolveFormattingValues(callbacks.formatting);
+
+  let cachedWordCount = 0;
+  let wordCountInitialized = false;
+  let wordCountTimer: ReturnType<typeof setTimeout> | null = null;
 
   const extensions: Extension[] = [
     lineNumbers(),
@@ -310,7 +371,9 @@ export function createEditorState(
     drawSelection(),
     dropCursor(),
     EditorState.allowMultipleSelections.of(true),
-    EditorState.tabSize.of(tabSize),
+    tabSizeCompartment.of(EditorState.tabSize.of(tabSize)),
+    indentUnitCompartment.of(indentUnit.of(indentStr)),
+    lineWrapCompartment.of(lineWrapping ? EditorView.lineWrapping : []),
     indentOnInput(),
     bracketMatching(),
     closeBrackets(),
@@ -343,18 +406,26 @@ export function createEditorState(
       indentWithTab,
     ]),
     EditorView.updateListener.of((update) => {
+      if (!wordCountInitialized) {
+        cachedWordCount = countWordsInDoc(update.state.doc);
+        wordCountInitialized = true;
+      }
       if (update.docChanged) {
         callbacks.onChange(update.state.doc.toString());
-      }
-      if (update.docChanged || update.selectionSet) {
-        callbacks.onCursorChange(computeCursorMetrics(update.state));
+        callbacks.onCursorChange(computeFastCursorMetrics(update.state, cachedWordCount));
+        if (wordCountTimer) clearTimeout(wordCountTimer);
+        const latestState = update.state;
+        wordCountTimer = setTimeout(() => {
+          wordCountTimer = null;
+          cachedWordCount = countWordsInDoc(latestState.doc);
+          callbacks.onCursorChange(computeFastCursorMetrics(latestState, cachedWordCount));
+        }, 150);
+      } else if (update.selectionSet) {
+        // Pure cursor movement: O(1), zero doc serialization (OPT-01).
+        callbacks.onCursorChange(computeFastCursorMetrics(update.state, cachedWordCount));
       }
     }),
   ];
-
-  if (lineWrapping) {
-    extensions.push(EditorView.lineWrapping);
-  }
 
   return EditorState.create({ doc, extensions });
 }

@@ -5,6 +5,8 @@ package snippets
 
 import (
 	"bytes"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -13,6 +15,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"gopkg.in/yaml.v3"
 )
@@ -45,6 +48,8 @@ type SnippetManager struct {
 	mu            sync.RWMutex
 	userDir       string
 	workspaceRoot string
+	cacheValid    bool
+	cached        []Snippet
 }
 
 // NewSnippetManager creates a SnippetManager using userDir for global snippets.
@@ -67,6 +72,29 @@ func (m *SnippetManager) SetWorkspaceRoot(root string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.workspaceRoot = strings.TrimSpace(root)
+	m.cacheValid = false
+	m.cached = nil
+}
+
+// Invalidate clears the in-memory snippet cache so the next List() rescans disk.
+func (m *SnippetManager) Invalidate() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.cacheValid = false
+	m.cached = nil
+}
+
+func cloneSnippets(src []Snippet) []Snippet {
+	out := make([]Snippet, len(src))
+	for i, s := range src {
+		if len(s.Tags) > 0 {
+			tags := make([]string, len(s.Tags))
+			copy(tags, s.Tags)
+			s.Tags = tags
+		}
+		out[i] = s
+	}
+	return out
 }
 
 func (m *SnippetManager) workspaceSnippetsDir() string {
@@ -80,6 +108,11 @@ func (m *SnippetManager) workspaceSnippetsDir() string {
 // Workspace snippets override user snippets when triggers match (case-insensitively).
 func (m *SnippetManager) List() ([]Snippet, error) {
 	m.mu.RLock()
+	if m.cacheValid {
+		res := cloneSnippets(m.cached)
+		m.mu.RUnlock()
+		return res, nil
+	}
 	userDir := m.userDir
 	wsDir := m.workspaceSnippetsDir()
 	m.mu.RUnlock()
@@ -117,6 +150,13 @@ func (m *SnippetManager) List() ([]Snippet, error) {
 		}
 		return strings.ToLower(result[i].Trigger) < strings.ToLower(result[j].Trigger)
 	})
+
+	m.mu.Lock()
+	if m.userDir == userDir && m.workspaceSnippetsDir() == wsDir {
+		m.cached = cloneSnippets(result)
+		m.cacheValid = true
+	}
+	m.mu.Unlock()
 
 	return result, nil
 }
@@ -171,11 +211,17 @@ func (m *SnippetManager) Save(s Snippet) (Snippet, error) {
 		return Snippet{}, fmt.Errorf("create snippets directory: %w", err)
 	}
 
+	// Always sanitize caller-provided IDs to prevent path traversal (SEC-03).
+	rawOldID := strings.TrimSpace(s.ID)
+	s.ID = slugify(s.ID)
 	if s.ID == "" {
 		s.ID = slugify(s.Trigger)
-		if s.ID == "" {
-			s.ID = slugify(s.Title)
-		}
+	}
+	if s.ID == "" {
+		s.ID = slugify(s.Title)
+	}
+	if s.ID == "" {
+		s.ID = newSnippetID()
 	}
 
 	ext := ".yaml"
@@ -183,34 +229,68 @@ func (m *SnippetManager) Save(s Snippet) (Snippet, error) {
 		ext = ".md"
 	}
 
-	// If editing an existing snippet that lived at a different file path in an owned dir, remove the old file on rename/format change.
-	oldPath := s.FilePath
+	oldPath := strings.TrimSpace(s.FilePath)
 	targetPath := filepath.Join(targetDir, s.ID+ext)
-
-	var data []byte
-	var err error
-	if format == FormatMD {
-		data, err = marshalMarkdownSnippet(s)
-	} else {
-		data, err = marshalYAMLSnippet(s)
+	if !m.isOwnedSnippetFile(targetPath) {
+		return Snippet{}, errors.New("snippet target path escapes owned snippets directory")
 	}
-	if err != nil {
+
+	// Handle editing a snippet that lives inside a multi-snippet YAML bundle without
+	// destroying sibling snippets in the same file (BUG-02).
+	if oldPath != "" && m.isOwnedSnippetFile(oldPath) && isYAMLPath(oldPath) {
+		if existing, err := parseYAMLSnippetFile(oldPath, s.Scope); err == nil && len(existing) > 1 {
+			sameDir := sameCleanPath(filepath.Dir(oldPath), targetDir)
+			if sameDir && format == FormatYAML {
+				updated := make([]Snippet, len(existing))
+				replaced := false
+				for i, item := range existing {
+					if !replaced && matchesBundleEntry(item, rawOldID, s.ID) {
+						updated[i] = s
+						replaced = true
+					} else {
+						updated[i] = item
+					}
+				}
+				if !replaced {
+					updated = append(updated, s)
+				}
+				data, err := marshalYAMLBundle(updated)
+				if err != nil {
+					return Snippet{}, err
+				}
+				if err := os.WriteFile(oldPath, data, 0o644); err != nil {
+					return Snippet{}, fmt.Errorf("write snippet bundle: %w", err)
+				}
+				s.FilePath = oldPath
+				m.Invalidate()
+				return s, nil
+			}
+			// Scope or format changed: write new single file, then prune only this snippet from bundle.
+			if err := writeSingleSnippetFile(targetPath, s, format); err != nil {
+				return Snippet{}, err
+			}
+			_ = removeFromYAMLBundle(oldPath, rawOldID, s.ID, existing)
+			s.FilePath = targetPath
+			m.Invalidate()
+			return s, nil
+		}
+	}
+
+	if err := writeSingleSnippetFile(targetPath, s, format); err != nil {
 		return Snippet{}, err
 	}
 
-	if err := os.WriteFile(targetPath, data, 0o644); err != nil {
-		return Snippet{}, fmt.Errorf("write snippet file: %w", err)
-	}
-
-	if oldPath != "" && oldPath != targetPath && m.isOwnedSnippetFile(oldPath) {
+	if oldPath != "" && !sameCleanPath(oldPath, targetPath) && m.isOwnedSnippetFile(oldPath) {
 		_ = os.Remove(oldPath)
 	}
 
 	s.FilePath = targetPath
+	m.Invalidate()
 	return s, nil
 }
 
-// Delete removes the backing file of a snippet identified by ID or FilePath.
+// Delete removes a snippet identified by ID (or FilePath for single-snippet files).
+// For multi-snippet YAML bundles, only the targeted snippet is removed and siblings are preserved.
 func (m *SnippetManager) Delete(id string) error {
 	id = strings.TrimSpace(id)
 	if id == "" {
@@ -226,13 +306,103 @@ func (m *SnippetManager) Delete(id string) error {
 			if s.FilePath == "" || !m.isOwnedSnippetFile(s.FilePath) {
 				return fmt.Errorf("snippet %q has no removable file", id)
 			}
+			if isYAMLPath(s.FilePath) {
+				if existing, pErr := parseYAMLSnippetFile(s.FilePath, s.Scope); pErr == nil && len(existing) > 1 {
+					if err := removeFromYAMLBundle(s.FilePath, s.ID, id, existing); err != nil {
+						return fmt.Errorf("update snippet bundle: %w", err)
+					}
+					m.Invalidate()
+					return nil
+				}
+			}
 			if err := os.Remove(s.FilePath); err != nil && !errors.Is(err, os.ErrNotExist) {
 				return fmt.Errorf("remove snippet file: %w", err)
 			}
+			m.Invalidate()
 			return nil
 		}
 	}
 	return fmt.Errorf("snippet %q not found", id)
+}
+
+func writeSingleSnippetFile(targetPath string, s Snippet, format string) error {
+	var data []byte
+	var err error
+	if format == FormatMD {
+		data, err = marshalMarkdownSnippet(s)
+	} else {
+		data, err = marshalYAMLSnippet(s)
+	}
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(targetPath, data, 0o644); err != nil {
+		return fmt.Errorf("write snippet file: %w", err)
+	}
+	return nil
+}
+
+func isYAMLPath(path string) bool {
+	ext := strings.ToLower(filepath.Ext(path))
+	return ext == ".yaml" || ext == ".yml"
+}
+
+func sameCleanPath(a, b string) bool {
+	aa, errA := filepath.Abs(a)
+	ab, errB := filepath.Abs(b)
+	if errA != nil || errB != nil {
+		return filepath.Clean(a) == filepath.Clean(b)
+	}
+	return aa == ab
+}
+
+func matchesBundleEntry(item Snippet, rawID, sanitizedID string) bool {
+	if rawID != "" && item.ID == rawID {
+		return true
+	}
+	return sanitizedID != "" && item.ID == sanitizedID
+}
+
+func removeFromYAMLBundle(path, primaryID, fallbackID string, existing []Snippet) error {
+	remaining := make([]Snippet, 0, len(existing))
+	removed := false
+	for _, item := range existing {
+		if !removed && matchesBundleEntry(item, primaryID, fallbackID) {
+			removed = true
+			continue
+		}
+		remaining = append(remaining, item)
+	}
+	if len(remaining) == 0 {
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		return nil
+	}
+	data, err := marshalYAMLBundle(remaining)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, data, 0o644)
+}
+
+func marshalYAMLBundle(items []Snippet) ([]byte, error) {
+	var buf bytes.Buffer
+	enc := yaml.NewEncoder(&buf)
+	enc.SetIndent(2)
+	if err := enc.Encode(yamlSnippetBundle{Snippets: items}); err != nil {
+		return nil, fmt.Errorf("encode yaml snippet bundle: %w", err)
+	}
+	_ = enc.Close()
+	return buf.Bytes(), nil
+}
+
+func newSnippetID() string {
+	var buf [6]byte
+	if _, err := rand.Read(buf[:]); err != nil {
+		return fmt.Sprintf("snippet-%d", time.Now().UnixNano())
+	}
+	return "snippet-" + hex.EncodeToString(buf[:])
 }
 
 func (m *SnippetManager) isOwnedSnippetFile(path string) bool {
@@ -240,6 +410,14 @@ func (m *SnippetManager) isOwnedSnippetFile(path string) bool {
 	if err != nil {
 		return false
 	}
+	// Resolve symlinks on the target or its parent directory to block symlink escapes.
+	evalPath := absPath
+	if resolved, err := filepath.EvalSymlinks(absPath); err == nil {
+		evalPath = resolved
+	} else if parentResolved, pErr := filepath.EvalSymlinks(filepath.Dir(absPath)); pErr == nil {
+		evalPath = filepath.Join(parentResolved, filepath.Base(absPath))
+	}
+
 	m.mu.RLock()
 	dirs := []string{m.userDir, m.workspaceSnippetsDir()}
 	m.mu.RUnlock()
@@ -252,8 +430,12 @@ func (m *SnippetManager) isOwnedSnippetFile(path string) bool {
 		if err != nil {
 			continue
 		}
-		rel, err := filepath.Rel(absDir, absPath)
-		if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		evalDir := absDir
+		if resolved, err := filepath.EvalSymlinks(absDir); err == nil {
+			evalDir = resolved
+		}
+		rel, err := filepath.Rel(evalDir, evalPath)
+		if err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 			return true
 		}
 	}
@@ -487,12 +669,15 @@ func normalizeTags(tags []string) []string {
 	seen := make(map[string]bool, len(tags))
 	out := make([]string, 0, len(tags))
 	for _, raw := range tags {
-		tag := strings.ToLower(strings.TrimSpace(raw))
-		if tag == "" || seen[tag] {
-			continue
+		// Split comma-embedded strings so tags_csv remains unambiguous (BUG-05.3).
+		for _, part := range strings.Split(raw, ",") {
+			tag := strings.ToLower(strings.TrimSpace(part))
+			if tag == "" || seen[tag] {
+				continue
+			}
+			seen[tag] = true
+			out = append(out, tag)
 		}
-		seen[tag] = true
-		out = append(out, tag)
 	}
 	sort.Strings(out)
 	return out

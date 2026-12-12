@@ -15,6 +15,7 @@
   let query = $state('');
   let selectedIndex = $state(0);
   let inputEl: HTMLInputElement | undefined = $state();
+  let resultsEl: HTMLDivElement | undefined = $state();
 
   $effect(() => {
     if (open) {
@@ -26,6 +27,17 @@
         inputEl?.setSelectionRange(len, len);
       });
     }
+  });
+
+  // Keep keyboard-selected item visible when scrolling through long lists (BUG-12.9).
+  $effect(() => {
+    const idx = selectedIndex;
+    const isOpen = open;
+    if (!isOpen || !resultsEl) return;
+    queueMicrotask(() => {
+      const items = resultsEl?.querySelectorAll<HTMLElement>('.item');
+      items?.[idx]?.scrollIntoView({ block: 'nearest' });
+    });
   });
 
   function flattenFiles(nodes: FileNode[]): FileNode[] {
@@ -138,7 +150,7 @@
         <span class="hint">ESC</span>
       </div>
 
-      <div class="results">
+      <div class="results" bind:this={resultsEl}>
         {#if totalItems === 0}
           <div class="empty">No matching {isCommandSearch ? 'commands' : 'files'}.</div>
         {:else if isCommandSearch}

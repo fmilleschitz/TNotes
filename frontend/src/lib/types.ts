@@ -91,6 +91,7 @@ export interface HTMLOptions {
   includeMath: boolean;
   includeToc: boolean;
   theme: 'light' | 'dark' | string;
+  sourcePath?: string;
 }
 
 export interface PDFOptions {
@@ -103,6 +104,7 @@ export interface PDFOptions {
   includeMath: boolean;
   pageSize?: string;
   browserOverride?: string;
+  sourcePath?: string;
 }
 
 export interface BrowserStatus {
@@ -116,6 +118,7 @@ export interface BrowserStatus {
 
 export interface GitFileStatus {
   path: string;
+  workspacePath?: string;
   origPath?: string;
   index: string;
   workDir: string;
@@ -206,12 +209,14 @@ export interface TeamConfig {
 export interface ReviewRemoteInfo {
   provider: 'github' | 'gitlab' | string;
   host: string;
+  apiHost?: string;
   apiBaseUrl: string;
   owner: string;
   repo: string;
   projectPath: string;
   webUrl: string;
   hasToken: boolean;
+  crossHostOverride?: boolean;
 }
 
 export interface PullRequest {

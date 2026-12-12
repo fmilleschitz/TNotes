@@ -5,7 +5,9 @@
   import { syntaxHighlighting } from '@codemirror/language';
   import { MergeView } from '@codemirror/merge';
   import {
+    languageCompartment,
     languageExtensionForFile,
+    loadLanguageForFile,
     tnotesEditorTheme,
     tnotesHighlightStyle,
   } from '../editor/cmSetup';
@@ -60,13 +62,13 @@
       EditorView.editable.of(false),
       EditorState.readOnly.of(true),
       EditorView.lineWrapping,
-      langExt,
+      languageCompartment.of(langExt),
       syntaxHighlighting(tnotesHighlightStyle),
       tnotesEditorTheme,
       mergeTheme,
     ];
 
-    mergeView = new MergeView({
+    const created = new MergeView({
       parent: container,
       a: {
         doc: current.original,
@@ -79,6 +81,14 @@
       highlightChanges: true,
       gutter: true,
       collapseUnchanged: { margin: 3, minSize: 5 },
+    });
+    mergeView = created;
+
+    void loadLanguageForFile(current.path).then((loaded) => {
+      if (!loaded || mergeView !== created) return;
+      const fx = languageCompartment.reconfigure(loaded);
+      created.a.dispatch({ effects: fx });
+      created.b.dispatch({ effects: fx });
     });
   });
 

@@ -23,11 +23,27 @@ func TestCompareVersions(t *testing.T) {
 		{"0.4.0", "0.4.1", -1},
 		{"1.0.0", "1.0.0-rc.1", 1},
 		{"1.0.0-beta.1", "1.0.0-beta.2", -1},
+		{"1.0.0-rc.10", "1.0.0-rc.2", 1},
+		{"1.0.0-alpha.1", "1.0.0-alpha.beta", -1},
 	}
 	for _, tc := range cases {
 		if got := CompareVersions(tc.a, tc.b); got != tc.want {
 			t.Errorf("CompareVersions(%q, %q) = %d, want %d", tc.a, tc.b, got, tc.want)
 		}
+	}
+}
+
+func TestUpdater_SecurityRejectsPlainHTTPNonLoopback(t *testing.T) {
+	client := NewClient()
+	if _, err := client.CheckForUpdate(context.Background(), "http://evil.example/manifest.json"); !errors.Is(err, ErrInsecureURL) {
+		t.Fatalf("expected ErrInsecureURL for non-loopback HTTP manifest, got %v", err)
+	}
+	name, err := artifactFilename("https://example.com/releases/..%2Fevil.exe", "0.5.0")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if name == "..%2Fevil.exe" || name == "../evil.exe" {
+		t.Fatalf("unsafe filename allowed: %q", name)
 	}
 }
 
