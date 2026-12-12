@@ -57,7 +57,7 @@ import { reviewCommentsExtension } from './reviewComments';
 
 /**
  * Lezer language registry for Markdown fenced code blocks and standalone code files.
- * Covers all languages listed in Spec.md (C, Go, JS/TS, Python, Java, Rust, SQL, Markdown)
+ * Covers C/C++, Go, JS/TS, Python, Java, Rust, SQL, and Markdown,
  * plus common documentation formats (JSON, HTML, CSS, YAML).
  */
 export const codeLanguageDescriptions: LanguageDescription[] = [

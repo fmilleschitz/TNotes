@@ -22,3 +22,7 @@ Thumbs.db
 .idea/
 .vscode/
 *.swp
+
+# Local personal planning & agent notes
+Agent.md
+Spec.md

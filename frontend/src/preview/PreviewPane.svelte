@@ -34,7 +34,7 @@
     }
   }
 
-  // Live preview render via Go IPC with ~50 ms debounce (Spec.md Milestone 1).
+  // Live preview render via Go IPC with ~50 ms debounce.
   $effect(() => {
     const path = filePath;
     const text = content;
