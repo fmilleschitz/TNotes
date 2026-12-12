@@ -17,7 +17,7 @@
     !define INFO_PRODUCTVERSION "0.4.0"
 !endif
 !ifndef INFO_COPYRIGHT
-    !define INFO_COPYRIGHT "Copyright (c) 2026 fmilleschitz (MIT License)"
+    !define INFO_COPYRIGHT "Copyright (c) 2026 fmilleschitz (FSL-1.1-ALv2)"
 !endif
 !ifndef PRODUCT_EXECUTABLE
     !define PRODUCT_EXECUTABLE "${INFO_PROJECTNAME}.exe"

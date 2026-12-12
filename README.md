@@ -200,4 +200,8 @@ bun run build
 
 ## License
 
-[MIT](./LICENSE)
+Licensed under the **[Functional Source License, Version 1.1, ALv2 Future License (FSL-1.1-ALv2)](./LICENSE)** (Source-Available):
+
+- Free to inspect, compile, modify, and use for personal, educational, research, and internal non-competing use.
+- Competing commercial products or services substituting for TNotes are not permitted.
+- Each release automatically converts to **Apache License 2.0** two years after publication.
