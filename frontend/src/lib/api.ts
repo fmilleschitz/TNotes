@@ -6,6 +6,12 @@ import {
   workspace as workspaceModels,
 } from '../../wailsjs/go/models';
 import { EventsOn } from '../../wailsjs/runtime/runtime';
+import {
+  loadCachedAppearance,
+  normalizeAppearance,
+  saveCachedAppearance,
+  type AppearanceSettings,
+} from './appearance';
 import type {
   AppVersionInfo,
   BrowserStatus,
@@ -424,6 +430,26 @@ export async function launchVerifiedUpdate(filePath: string): Promise<void> {
 export async function hasLicenseFeature(feature: string): Promise<boolean> {
   if (!isWailsRuntime()) return false;
   return WailsApp.HasLicenseFeature(feature);
+}
+
+export async function getAppearanceSettings(): Promise<AppearanceSettings> {
+  if (!isWailsRuntime()) {
+    return loadCachedAppearance();
+  }
+  const res = await WailsApp.GetAppearanceSettings();
+  return normalizeAppearance(res as Partial<AppearanceSettings>);
+}
+
+export async function saveAppearanceSettings(cfg: AppearanceSettings): Promise<AppearanceSettings> {
+  const normalized = normalizeAppearance(cfg);
+  saveCachedAppearance(normalized);
+  if (!isWailsRuntime()) {
+    return normalized;
+  }
+  const saved = await WailsApp.SaveAppearanceSettings(
+    appModels.AppearanceSettings.createFrom(normalized)
+  );
+  return normalizeAppearance(saved as Partial<AppearanceSettings>);
 }
 
 export function onWorkspaceTreeChanged(handler: () => void): () => void {

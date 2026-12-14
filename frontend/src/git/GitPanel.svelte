@@ -829,10 +829,10 @@
   .branch-select {
     flex: 1;
     min-width: 0;
-    background: var(--bg-app);
+    background: var(--bg-input);
     border: 1px solid var(--border-strong);
-    border-radius: 4px;
-    padding: 4px 6px;
+    border-radius: 6px;
+    padding: 5px 7px;
     font-size: 11.5px;
     font-family: var(--font-mono);
     color: var(--text-primary);
@@ -841,12 +841,11 @@
   .inline-form input {
     flex: 1;
     min-width: 0;
-    background: var(--bg-app);
+    background: var(--bg-input);
     border: 1px solid var(--accent);
-    border-radius: 4px;
-    padding: 4px 6px;
+    border-radius: 6px;
+    padding: 5px 7px;
     font-size: 11.5px;
-    outline: none;
   }
 
   .sync-row .small-btn {
@@ -856,8 +855,8 @@
   .small-btn {
     background: var(--bg-elevated);
     border: 1px solid var(--border-strong);
-    border-radius: 4px;
-    padding: 4px 8px;
+    border-radius: 6px;
+    padding: 5px 8px;
     font-size: 11px;
     font-weight: 600;
     color: var(--text-secondary);
@@ -871,16 +870,16 @@
 
   .small-btn.accent {
     background: var(--accent-soft);
-    border-color: rgba(56, 189, 248, 0.45);
+    border-color: var(--accent-border);
     color: var(--accent);
   }
 
   .commit-box {
-    padding: 8px;
+    padding: 9px;
     border-bottom: 1px solid var(--border-subtle);
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: 7px;
     flex-shrink: 0;
   }
 
@@ -888,14 +887,13 @@
   .pr-form textarea,
   .comment-form textarea {
     width: 100%;
-    background: var(--bg-app);
+    background: var(--bg-input);
     border: 1px solid var(--border-strong);
-    border-radius: 5px;
-    padding: 6px 8px;
+    border-radius: 7px;
+    padding: 7px 9px;
     font-size: 12px;
     color: var(--text-primary);
     resize: vertical;
-    outline: none;
   }
 
   .commit-box textarea:focus,
@@ -908,12 +906,18 @@
     width: 100%;
     background: var(--accent);
     border: 1px solid var(--accent);
-    border-radius: 5px;
-    padding: 6px 10px;
+    border-radius: 7px;
+    padding: 7px 10px;
     font-size: 12px;
-    font-weight: 650;
-    color: #082f49;
+    font-weight: 600;
+    color: var(--text-on-accent);
     cursor: pointer;
+    transition: background 110ms ease;
+  }
+
+  .commit-btn:hover:not(:disabled) {
+    background: var(--accent-hover);
+    border-color: var(--accent-hover);
   }
 
   .commit-btn:disabled {
@@ -1080,11 +1084,12 @@
   .team-init-card {
     background: var(--bg-panel);
     border: 1px solid var(--border-subtle);
-    border-radius: 7px;
-    padding: 9px 10px;
+    border-radius: 9px;
+    padding: 10px 11px;
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: 7px;
+    box-shadow: var(--shadow-card);
   }
 
   .remote-top {
@@ -1144,13 +1149,12 @@
   .field input,
   .field select {
     width: 100%;
-    background: var(--bg-app);
+    background: var(--bg-input);
     border: 1px solid var(--border-strong);
-    border-radius: 4px;
-    padding: 5px 7px;
+    border-radius: 6px;
+    padding: 6px 8px;
     font-size: 12px;
     color: var(--text-primary);
-    outline: none;
   }
 
   .token-hint {

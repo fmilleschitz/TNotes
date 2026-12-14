@@ -8,6 +8,12 @@ Designed for solo maintainability, zero-CGO Windows builds, keyboard-first workf
 
 ## Features
 
+### Themes, Typography & Workspace Design
+- **14 Curated Color Schemes (9 Dark, 5 Light):** `TNotes Midnight`, `Catppuccin Mocha`, `Tokyo Night`, `One Dark Pro`, `Nord`, `Dracula`, `Gruvbox Dark`, `GitHub Dark`, `Solarized Dark`, `GitHub Light`, `Catppuccin Latte`, `Solarized Light`, `Gruvbox Light`, and `Rosé Pine Dawn` — switched live across CodeMirror 6, Live Preview, Chroma syntax tokens, side-by-side Git Diff Viewer, inline review threads, and all UI chrome without losing editor undo history.
+- **10 Writing & Preview Fonts (Offline Bundled `.woff2`):** Includes 7 offline-bundled fonts (`JetBrains Mono`, `Fira Code`, `IBM Plex Mono`, `Source Code Pro`, `Inter`, `IBM Plex Sans`, `Source Serif 4`) plus `Cascadia Code / Consolas`, `System Monospace`, and `Georgia` — with configurable font size (`12–22 px`), line height (`1.4–2.0`), separate preview font, and ligature toggle.
+- **Zero-Flash Persistence & Quick Switching:** Persisted to `settings.json` (`0600`) in Go with a synchronous `localStorage` startup cache; switchable via **Preferences (`Ctrl+,`)**, the Status Bar pill, or the Command Palette (`Ctrl+Shift+P` → `>Theme` / `>Font`).
+- **Clean Vector Workspace Chrome:** Crisp inline SVG icons throughout (`Icon.svelte`), calm `48px` Activity Rail, refined Tab Bar and Status Bar, airy Welcome screen, and subtle `1px` split resizers.
+
 ### Editor & Live Preview (Milestone 1)
 - **Lightweight Native Desktop App:** Powered by Wails v2 + Windows Edge WebView2 (~24 MB `.exe`, zero CGO on Windows).
 - **Workspace File Tree & Live Watcher:** Recursive workspace browsing with `fsnotify` live updates, file/folder creation, deletion, filtering, and external disk-change detection.
@@ -50,7 +56,7 @@ Designed for solo maintainability, zero-CGO Windows builds, keyboard-first workf
 | Layer | Technology |
 | :--- | :--- |
 | **Desktop Shell** | Wails v2 (Go) — Edge WebView2 (Windows) / WebKit2GTK (Linux) |
-| **Frontend** | Bun + TypeScript + Svelte 5 (Runes) + Vite |
+| **Frontend** | Bun + TypeScript + Svelte 5 (Runes) + Vite + offline Fontsource `.woff2` fonts |
 | **Editor & Diff** | CodeMirror 6 + Lezer language grammars + `@codemirror/merge` |
 | **Markdown & Math** | `github.com/yuin/goldmark` + `chroma/v2` (Go) + KaTeX (JS) |
 | **File Watching** | `github.com/fsnotify/fsnotify` |
@@ -87,10 +93,10 @@ TNotes/
     └── src/
         ├── editor/            # CodeMirror 6 setup, Lezer languages, Tab-stop snippets, inline review threads & EditorPane
         ├── preview/           # Live preview pane, KaTeX & data-line scroll sync
-        ├── components/        # Sidebar, NotesPanel, SnippetsPanel, ExportModal, SettingsModal, TabBar, CommandPalette, StatusBar
+        ├── components/        # Icon, Sidebar, NotesPanel, SnippetsPanel, ExportModal, SettingsModal (Appearance/License/Updates), TabBar, CommandPalette, StatusBar
         ├── git/               # GitPanel (Changes, PR/MR Reviews, Team Config) & @codemirror/merge DiffViewer
         ├── stores/            # Svelte 5 reactive workspace store
-        └── lib/               # Wails IPC adapter & shared types
+        └── lib/               # Wails IPC adapter, 14 themes & 10 fonts registry (`appearance.ts`), & shared types
 ```
 
 ---
@@ -171,8 +177,10 @@ bun run build
 
 | Shortcut | Action |
 | :--- | :--- |
+| `Ctrl+,` | Open Appearance & Fonts settings |
+| `Ctrl+=` / `Ctrl+-` / `Ctrl+0` | Increase / decrease / reset editor font size |
 | `Ctrl+P` | Quick Open file |
-| `Ctrl+Shift+P` | Open Command Palette |
+| `Ctrl+Shift+P` | Open Command Palette (commands, themes & fonts) |
 | `Ctrl+S` | Save active file |
 | `Ctrl+Shift+S` | Save all open files |
 | `Ctrl+Shift+E` | Toggle Workspace Files panel |

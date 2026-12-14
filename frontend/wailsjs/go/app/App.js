@@ -54,6 +54,10 @@ export function GetAppVersion() {
   return window['go']['app']['App']['GetAppVersion']();
 }
 
+export function GetAppearanceSettings() {
+  return window['go']['app']['App']['GetAppearanceSettings']();
+}
+
 export function GetFileTree() {
   return window['go']['app']['App']['GetFileTree']();
 }
@@ -200,6 +204,10 @@ export function RenderDocument(arg1, arg2) {
 
 export function RenderMarkdown(arg1) {
   return window['go']['app']['App']['RenderMarkdown'](arg1);
+}
+
+export function SaveAppearanceSettings(arg1) {
+  return window['go']['app']['App']['SaveAppearanceSettings'](arg1);
 }
 
 export function SaveCodeNote(arg1) {

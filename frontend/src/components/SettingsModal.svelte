@@ -1,16 +1,27 @@
 <script lang="ts">
+  import {
+    FONT_PRESETS,
+    THEME_PRESETS,
+    getFontPreset,
+    getThemePreset,
+    type AppearanceSettings,
+  } from '../lib/appearance';
   import type {
     AppVersionInfo,
     LicenseStatus,
     UpdateCheckResult,
     UpdateDownloadResult,
   } from '../lib/types';
+  import Icon from './Icon.svelte';
 
   interface Props {
     open: boolean;
-    initialTab: 'license' | 'updates';
+    initialTab: 'appearance' | 'license' | 'updates';
+    appearance: AppearanceSettings;
     licenseStatus: LicenseStatus;
     appVersion: AppVersionInfo;
+    onUpdateAppearance: (patch: Partial<AppearanceSettings>) => Promise<void>;
+    onResetAppearance: () => Promise<void>;
     onImportLicenseFile: () => Promise<void>;
     onInstallLicenseText: (raw: string) => Promise<void>;
     onRemoveLicense: () => Promise<void>;
@@ -23,8 +34,11 @@
   let {
     open,
     initialTab,
+    appearance,
     licenseStatus,
     appVersion,
+    onUpdateAppearance,
+    onResetAppearance,
     onImportLicenseFile,
     onInstallLicenseText,
     onRemoveLicense,
@@ -34,7 +48,9 @@
     onClose,
   }: Props = $props();
 
-  let activeTab = $state<'license' | 'updates'>('license');
+  let activeTab = $state<'appearance' | 'license' | 'updates'>('appearance');
+  let themeFilter = $state<'all' | 'dark' | 'light'>('all');
+
   let showPasteBox = $state(false);
   let licenseText = $state('');
   let licenseError = $state('');
@@ -46,6 +62,17 @@
   let updateError = $state('');
   let updateBusy = $state(false);
 
+  let filteredThemes = $derived(
+    themeFilter === 'all' ? THEME_PRESETS : THEME_PRESETS.filter((t) => t.kind === themeFilter)
+  );
+  let darkCount = $derived(THEME_PRESETS.filter((t) => t.kind === 'dark').length);
+  let lightCount = $derived(THEME_PRESETS.filter((t) => t.kind === 'light').length);
+
+  let monoFonts = $derived(FONT_PRESETS.filter((f) => f.category === 'mono'));
+  let proseFonts = $derived(FONT_PRESETS.filter((f) => f.category !== 'mono'));
+  let activeTheme = $derived(getThemePreset(appearance.themeId));
+  let activeEditorFont = $derived(getFontPreset(appearance.editorFont));
+
   $effect(() => {
     if (open) {
       activeTab = initialTab;
@@ -55,6 +82,18 @@
         manifestUrl = appVersion.defaultManifestUrl;
       }
     }
+  });
+
+  $effect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
   });
 
   async function handleImportFile() {
@@ -99,18 +138,6 @@
     }
   }
 
-  $effect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  });
-
   async function handleLaunch() {
     if (!downloadResult) return;
     updateError = '';
@@ -143,30 +170,276 @@
       onclick={(e) => e.stopPropagation()}
       role="dialog"
       aria-modal="true"
-      aria-label="Enterprise License and Updates"
+      aria-label="Settings, Appearance and License"
       tabindex="-1"
     >
       <div class="modal-header">
         <div>
-          <h2>TNotes Enterprise &amp; Release</h2>
+          <h2>Preferences &amp; Settings</h2>
           <p class="subtitle">
-            Version <code>v{appVersion.version}</code> · <code>{appVersion.platform}</code>
+            TNotes <code>v{appVersion.version}</code> · <code>{activeTheme.name}</code> · <code>{activeEditorFont.name}</code>
           </p>
         </div>
-        <button type="button" class="close-btn" onclick={onClose} aria-label="Close">×</button>
+        <button type="button" class="close-btn" onclick={onClose} aria-label="Close">
+          <Icon name="x" size={16} />
+        </button>
       </div>
 
       <div class="tabs">
-        <button type="button" class:active={activeTab === 'license'} onclick={() => (activeTab = 'license')}>
-          Enterprise License (Offline Ed25519)
+        <button
+          type="button"
+          class:active={activeTab === 'appearance'}
+          onclick={() => (activeTab = 'appearance')}
+        >
+          <Icon name="palette" size={14} />
+          <span>Appearance &amp; Fonts</span>
         </button>
-        <button type="button" class:active={activeTab === 'updates'} onclick={() => (activeTab = 'updates')}>
-          Auto-Updater (SHA-256)
+        <button
+          type="button"
+          class:active={activeTab === 'license'}
+          onclick={() => (activeTab = 'license')}
+        >
+          <Icon name="shield" size={14} />
+          <span>Enterprise License</span>
+        </button>
+        <button
+          type="button"
+          class:active={activeTab === 'updates'}
+          onclick={() => (activeTab = 'updates')}
+        >
+          <Icon name="refresh" size={14} />
+          <span>Updates</span>
         </button>
       </div>
 
       <div class="body">
-        {#if activeTab === 'license'}
+        {#if activeTab === 'appearance'}
+          <!-- Color Scheme Section -->
+          <section class="pref-section">
+            <div class="section-head">
+              <div>
+                <h3>Color Scheme</h3>
+                <p class="section-desc">Curated dark &amp; light palettes applied across editor, preview, and UI.</p>
+              </div>
+              <div class="segmented">
+                <button type="button" class:active={themeFilter === 'all'} onclick={() => (themeFilter = 'all')}>
+                  All ({THEME_PRESETS.length})
+                </button>
+                <button type="button" class:active={themeFilter === 'dark'} onclick={() => (themeFilter = 'dark')}>
+                  <Icon name="moon" size={12} /> Dark ({darkCount})
+                </button>
+                <button type="button" class:active={themeFilter === 'light'} onclick={() => (themeFilter = 'light')}>
+                  <Icon name="sun" size={12} /> Light ({lightCount})
+                </button>
+              </div>
+            </div>
+
+            <div class="theme-grid">
+              {#each filteredThemes as theme (theme.id)}
+                {@const selected = appearance.themeId === theme.id}
+                <button
+                  type="button"
+                  class="theme-card"
+                  class:selected
+                  onclick={() => void onUpdateAppearance({ themeId: theme.id })}
+                >
+                  <div class="theme-preview" style={`background: ${theme.swatches[0]}; border-color: ${theme.vars['--border-subtle']}`}>
+                    <div class="tp-sidebar" style={`background: ${theme.swatches[1]}; border-color: ${theme.vars['--border-subtle']}`}>
+                      <span class="tp-dot" style={`background: ${theme.swatches[2]}`}></span>
+                      <span class="tp-bar" style={`background: ${theme.vars['--text-muted']}`}></span>
+                      <span class="tp-bar short" style={`background: ${theme.vars['--text-muted']}`}></span>
+                    </div>
+                    <div class="tp-editor">
+                      <span class="tp-line" style={`width: 58%; background: ${theme.swatches[2]}`}></span>
+                      <span class="tp-line" style={`width: 82%; background: ${theme.swatches[3]}`}></span>
+                      <span class="tp-line" style={`width: 68%; background: ${theme.swatches[4]}`}></span>
+                      <span class="tp-line" style={`width: 45%; background: ${theme.vars['--text-secondary']}`}></span>
+                    </div>
+                  </div>
+                  <div class="theme-meta">
+                    <span class="theme-name">{theme.name}</span>
+                    {#if selected}
+                      <span class="selected-badge"><Icon name="check" size={11} strokeWidth={2.5} /></span>
+                    {:else}
+                      <span class="kind-pill">{theme.kind}</span>
+                    {/if}
+                  </div>
+                </button>
+              {/each}
+            </div>
+          </section>
+
+          <!-- Editor Typography Section -->
+          <section class="pref-section">
+            <div class="section-head">
+              <div>
+                <h3>Editor Font</h3>
+                <p class="section-desc">Choose a crisp coding monospace or calm editorial prose font.</p>
+              </div>
+              <button type="button" class="btn subtle" onclick={() => void onResetAppearance()}>
+                Reset Defaults
+              </button>
+            </div>
+
+            <div class="font-group-label">Monospace (Code &amp; Technical Markdown)</div>
+            <div class="font-grid">
+              {#each monoFonts as font (font.id)}
+                {@const selected = appearance.editorFont === font.id}
+                <button
+                  type="button"
+                  class="font-card"
+                  class:selected
+                  onclick={() => void onUpdateAppearance({ editorFont: font.id })}
+                >
+                  <div class="font-top">
+                    <span class="font-name">{font.name}</span>
+                    {#if selected}
+                      <span class="selected-badge"><Icon name="check" size={11} strokeWidth={2.5} /></span>
+                    {:else if font.bundled}
+                      <span class="kind-pill">Offline</span>
+                    {/if}
+                  </div>
+                  <div class="font-sample" style={`font-family: ${font.family}`}>
+                    func doc(a != b) =&gt; "äöüß"
+                  </div>
+                </button>
+              {/each}
+            </div>
+
+            <div class="font-group-label" style="margin-top: 10px;">Proportional (Distraction-Free Writing)</div>
+            <div class="font-grid">
+              {#each proseFonts as font (font.id)}
+                {@const selected = appearance.editorFont === font.id}
+                <button
+                  type="button"
+                  class="font-card"
+                  class:selected
+                  onclick={() => void onUpdateAppearance({ editorFont: font.id })}
+                >
+                  <div class="font-top">
+                    <span class="font-name">{font.name}</span>
+                    {#if selected}
+                      <span class="selected-badge"><Icon name="check" size={11} strokeWidth={2.5} /></span>
+                    {:else if font.bundled}
+                      <span class="kind-pill">Offline</span>
+                    {/if}
+                  </div>
+                  <div class="font-sample" style={`font-family: ${font.family}`}>
+                    Clear documentation — äöüß 0123
+                  </div>
+                </button>
+              {/each}
+            </div>
+
+            <!-- Size, Line Height, Preview Font, Ligatures -->
+            <div class="controls-grid">
+              <div class="control-card">
+                <div class="control-label">
+                  <span>Font Size</span>
+                  <strong class="mono">{appearance.editorFontSize}px</strong>
+                </div>
+                <div class="slider-row">
+                  <button
+                    type="button"
+                    class="step-btn"
+                    onclick={() =>
+                      void onUpdateAppearance({
+                        editorFontSize: Math.max(12, appearance.editorFontSize - 1),
+                      })}
+                  >
+                    −
+                  </button>
+                  <input
+                    type="range"
+                    min="12"
+                    max="22"
+                    step="1"
+                    value={appearance.editorFontSize}
+                    oninput={(e) =>
+                      void onUpdateAppearance({
+                        editorFontSize: Number((e.currentTarget as HTMLInputElement).value),
+                      })}
+                  />
+                  <button
+                    type="button"
+                    class="step-btn"
+                    onclick={() =>
+                      void onUpdateAppearance({
+                        editorFontSize: Math.min(22, appearance.editorFontSize + 1),
+                      })}
+                  >
+                    +
+                  </button>
+                </div>
+              </div>
+
+              <div class="control-card">
+                <div class="control-label">
+                  <span>Line Height</span>
+                  <strong class="mono">{appearance.editorLineHeight.toFixed(1)}</strong>
+                </div>
+                <div class="segmented full">
+                  {#each [{ v: 1.5, l: 'Compact' }, { v: 1.7, l: 'Calm' }, { v: 1.9, l: 'Airy' }] as opt (opt.v)}
+                    <button
+                      type="button"
+                      class:active={Math.abs(appearance.editorLineHeight - opt.v) < 0.08}
+                      onclick={() => void onUpdateAppearance({ editorLineHeight: opt.v })}
+                    >
+                      {opt.l}
+                    </button>
+                  {/each}
+                </div>
+              </div>
+
+              <div class="control-card">
+                <div class="control-label">
+                  <span>Live Preview Font</span>
+                </div>
+                <select
+                  class="clean-select"
+                  value={appearance.previewFont}
+                  onchange={(e) =>
+                    void onUpdateAppearance({
+                      previewFont: (e.currentTarget as HTMLSelectElement).value,
+                    })}
+                >
+                  {#each FONT_PRESETS as f (f.id)}
+                    <option value={f.id}>{f.name} ({f.category})</option>
+                  {/each}
+                </select>
+              </div>
+
+              <div class="control-card">
+                <div class="control-label">
+                  <span>Programming Ligatures</span>
+                </div>
+                <label class="switch-row">
+                  <input
+                    type="checkbox"
+                    checked={appearance.fontLigatures}
+                    onchange={(e) =>
+                      void onUpdateAppearance({
+                        fontLigatures: (e.currentTarget as HTMLInputElement).checked,
+                      })}
+                  />
+                  <span>Enable <code>=&gt;</code> <code>!=</code> <code>-&gt;</code> ligatures</span>
+                </label>
+              </div>
+            </div>
+
+            <!-- Live Writing Specimen -->
+            <div class="specimen-box">
+              <div class="specimen-head">
+                <span>Live Editor Preview</span>
+                <span class="mono">{activeTheme.name} · {activeEditorFont.name} {appearance.editorFontSize}px</span>
+              </div>
+              <div class="specimen-code">
+                <div><span class="sp-h"># Technical Architecture</span></div>
+                <div>Write clean notes with <span class="sp-str">äöüß</span>, inline <span class="sp-code">`code`</span>, and <span class="sp-kw">func</span> <span class="sp-fn">render</span>(x != <span class="sp-num">0</span>) =&gt; <span class="sp-str">"ready"</span></div>
+              </div>
+            </div>
+          </section>
+        {:else if activeTab === 'license'}
           <div class="status-card" class:enterprise={licenseStatus.valid} class:bad={licenseStatus.mode === 'expired' || licenseStatus.mode === 'invalid'}>
             <div class="status-row">
               <strong>
@@ -335,35 +608,42 @@
   .backdrop {
     position: fixed;
     inset: 0;
-    background: rgba(5, 8, 15, 0.68);
-    backdrop-filter: blur(2px);
+    background: var(--backdrop-bg);
+    backdrop-filter: blur(4px);
     display: flex;
     align-items: center;
     justify-content: center;
     z-index: 1000;
+    padding: 20px;
   }
 
   .modal {
-    width: min(580px, 92vw);
+    width: min(820px, 94vw);
+    max-height: 86vh;
     background: var(--bg-elevated);
     border: 1px solid var(--border-strong);
-    border-radius: 11px;
-    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
+    border-radius: 14px;
+    box-shadow: var(--shadow-modal);
+    display: flex;
+    flex-direction: column;
     overflow: hidden;
   }
 
   .modal-header {
-    padding: 15px 18px 12px 18px;
+    padding: 16px 20px 14px 20px;
     display: flex;
     justify-content: space-between;
     align-items: flex-start;
     border-bottom: 1px solid var(--border-subtle);
+    flex-shrink: 0;
   }
 
   .modal-header h2 {
     margin: 0 0 3px 0;
     font-size: 16px;
-    color: var(--text-primary);
+    font-weight: 650;
+    letter-spacing: -0.015em;
+    color: var(--text-heading);
   }
 
   .subtitle {
@@ -375,64 +655,442 @@
   .subtitle code {
     font-family: var(--font-mono);
     color: var(--accent);
+    font-size: 11.5px;
   }
 
   .close-btn {
     background: transparent;
     border: none;
     color: var(--text-muted);
-    font-size: 20px;
-    line-height: 1;
+    width: 28px;
+    height: 28px;
+    border-radius: 7px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     cursor: pointer;
+    transition: background 120ms ease, color 120ms ease;
+  }
+
+  .close-btn:hover {
+    background: var(--bg-hover);
+    color: var(--text-primary);
   }
 
   .tabs {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    background: var(--bg-panel);
+    display: flex;
+    background: var(--bg-sidebar);
     border-bottom: 1px solid var(--border-subtle);
+    padding: 0 12px;
+    gap: 4px;
+    flex-shrink: 0;
   }
 
   .tabs button {
     background: transparent;
     border: none;
     border-bottom: 2px solid transparent;
-    padding: 10px 12px;
+    padding: 10px 14px;
     font-size: 12.5px;
-    font-weight: 600;
+    font-weight: 550;
     color: var(--text-muted);
     cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    transition: color 120ms ease, border-color 120ms ease;
+  }
+
+  .tabs button:hover {
+    color: var(--text-primary);
   }
 
   .tabs button.active {
     color: var(--accent);
     border-bottom-color: var(--accent);
-    background: rgba(56, 189, 248, 0.06);
   }
 
   .body {
-    padding: 16px 18px 18px 18px;
+    padding: 18px 20px 22px 20px;
     display: flex;
     flex-direction: column;
-    gap: 12px;
+    gap: 18px;
+    overflow-y: auto;
+    min-height: 0;
   }
+
+  .pref-section {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .section-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+
+  .section-head h3 {
+    margin: 0;
+    font-size: 13.5px;
+    font-weight: 650;
+    color: var(--text-heading);
+  }
+
+  .section-desc {
+    margin: 2px 0 0 0;
+    font-size: 12px;
+    color: var(--text-muted);
+  }
+
+  .segmented {
+    display: inline-flex;
+    background: var(--bg-input);
+    border: 1px solid var(--border-subtle);
+    border-radius: 7px;
+    padding: 2px;
+    gap: 2px;
+  }
+
+  .segmented.full {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    width: 100%;
+  }
+
+  .segmented button {
+    background: transparent;
+    border: none;
+    border-radius: 5px;
+    padding: 4px 9px;
+    font-size: 11.5px;
+    font-weight: 500;
+    color: var(--text-muted);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    transition: background 120ms ease, color 120ms ease;
+  }
+
+  .segmented button.active {
+    background: var(--bg-elevated);
+    color: var(--text-heading);
+    box-shadow: var(--shadow-card);
+  }
+
+  .theme-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(174px, 1fr));
+    gap: 10px;
+  }
+
+  .theme-card {
+    background: var(--bg-panel);
+    border: 1.5px solid var(--border-subtle);
+    border-radius: 10px;
+    padding: 8px;
+    text-align: left;
+    cursor: pointer;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    transition: border-color 120ms ease, transform 120ms ease, box-shadow 120ms ease;
+  }
+
+  .theme-card:hover {
+    border-color: var(--border-strong);
+    transform: translateY(-1px);
+  }
+
+  .theme-card.selected {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 2px var(--accent-soft);
+  }
+
+  .theme-preview {
+    height: 52px;
+    border-radius: 6px;
+    border: 1px solid transparent;
+    display: grid;
+    grid-template-columns: 32px 1fr;
+    overflow: hidden;
+  }
+
+  .tp-sidebar {
+    border-right: 1px solid transparent;
+    padding: 7px 6px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .tp-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 999px;
+  }
+
+  .tp-bar {
+    height: 3px;
+    width: 100%;
+    border-radius: 2px;
+    opacity: 0.45;
+  }
+
+  .tp-bar.short {
+    width: 65%;
+  }
+
+  .tp-editor {
+    padding: 8px 9px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 5px;
+  }
+
+  .tp-line {
+    height: 4px;
+    border-radius: 2px;
+    opacity: 0.9;
+  }
+
+  .theme-meta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+
+  .theme-name {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-primary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .kind-pill {
+    font-size: 9.5px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--text-muted);
+    background: var(--bg-input);
+    padding: 1px 5px;
+    border-radius: 4px;
+    flex-shrink: 0;
+  }
+
+  .selected-badge {
+    width: 17px;
+    height: 17px;
+    border-radius: 999px;
+    background: var(--accent);
+    color: var(--text-on-accent);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  .font-group-label {
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+  }
+
+  .font-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+    gap: 8px;
+  }
+
+  .font-card {
+    background: var(--bg-panel);
+    border: 1.5px solid var(--border-subtle);
+    border-radius: 9px;
+    padding: 9px 11px;
+    text-align: left;
+    cursor: pointer;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    transition: border-color 120ms ease, background 120ms ease;
+  }
+
+  .font-card:hover {
+    border-color: var(--border-strong);
+  }
+
+  .font-card.selected {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+  }
+
+  .font-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+
+  .font-name {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--text-heading);
+  }
+
+  .font-sample {
+    font-size: 12px;
+    color: var(--text-secondary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .controls-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+    margin-top: 6px;
+  }
+
+  .control-card {
+    background: var(--bg-panel);
+    border: 1px solid var(--border-subtle);
+    border-radius: 9px;
+    padding: 10px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .control-label {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--text-secondary);
+  }
+
+  .slider-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .slider-row input[type='range'] {
+    flex: 1;
+    accent-color: var(--accent);
+  }
+
+  .step-btn {
+    width: 24px;
+    height: 24px;
+    border-radius: 6px;
+    border: 1px solid var(--border-strong);
+    background: var(--bg-input);
+    color: var(--text-primary);
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .step-btn:hover {
+    border-color: var(--accent);
+  }
+
+  .clean-select {
+    width: 100%;
+    background: var(--bg-input);
+    border: 1px solid var(--border-strong);
+    border-radius: 6px;
+    padding: 6px 8px;
+    font-size: 12px;
+    color: var(--text-primary);
+  }
+
+  .switch-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+    color: var(--text-primary);
+    cursor: pointer;
+    padding-top: 2px;
+  }
+
+  .switch-row input {
+    accent-color: var(--accent);
+  }
+
+  .switch-row code {
+    font-family: var(--font-editor);
+    font-feature-settings: var(--editor-font-ligatures);
+    color: var(--accent);
+    background: var(--bg-input);
+    padding: 1px 4px;
+    border-radius: 4px;
+  }
+
+  .specimen-box {
+    border: 1px solid var(--border-subtle);
+    border-radius: 10px;
+    overflow: hidden;
+    background: var(--bg-editor);
+    margin-top: 4px;
+  }
+
+  .specimen-head {
+    padding: 6px 12px;
+    background: var(--bg-code-header);
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex;
+    justify-content: space-between;
+    font-size: 11px;
+    color: var(--text-muted);
+  }
+
+  .specimen-code {
+    padding: 12px 14px;
+    font-family: var(--font-editor);
+    font-size: var(--editor-font-size);
+    line-height: var(--editor-line-height);
+    font-feature-settings: var(--editor-font-ligatures);
+    color: var(--text-primary);
+  }
+
+  .sp-h { color: var(--syn-heading1); font-weight: 700; }
+  .sp-kw { color: var(--syn-keyword); }
+  .sp-fn { color: var(--syn-func); }
+  .sp-str { color: var(--syn-string); }
+  .sp-num { color: var(--syn-number); }
+  .sp-code { color: var(--syn-code); }
 
   .status-card {
     background: var(--bg-panel);
     border: 1px solid var(--border-subtle);
-    border-radius: 8px;
-    padding: 13px 14px;
+    border-radius: 10px;
+    padding: 14px 16px;
     display: flex;
     flex-direction: column;
     gap: 10px;
   }
 
   .status-card.enterprise {
-    border-color: rgba(52, 211, 153, 0.4);
+    border-color: var(--success);
   }
 
   .status-card.bad {
-    border-color: rgba(248, 113, 113, 0.45);
+    border-color: var(--danger);
   }
 
   .status-row {
@@ -446,7 +1104,7 @@
     font-family: var(--font-mono);
     font-size: 10px;
     font-weight: 700;
-    padding: 2px 7px;
+    padding: 2px 8px;
     border-radius: 999px;
     background: var(--accent-soft);
     color: var(--accent);
@@ -475,17 +1133,17 @@
     font-family: var(--font-mono);
     font-size: 10.5px;
     padding: 2px 7px;
-    border-radius: 4px;
-    background: rgba(52, 211, 153, 0.12);
+    border-radius: 5px;
+    background: var(--success-soft);
     color: var(--success);
   }
 
   .muted,
   .notes {
     margin: 0;
-    font-size: 12px;
+    font-size: 12.5px;
     color: var(--text-secondary);
-    line-height: 1.5;
+    line-height: 1.55;
   }
 
   .actions-row {
@@ -503,27 +1161,27 @@
   .update-form {
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 10px;
   }
 
   .field {
     display: flex;
     flex-direction: column;
-    gap: 4px;
-    font-size: 11.5px;
+    gap: 5px;
+    font-size: 12px;
+    font-weight: 500;
     color: var(--text-secondary);
   }
 
   .field input,
   .paste-form textarea {
     width: 100%;
-    background: var(--bg-app);
+    background: var(--bg-input);
     border: 1px solid var(--border-strong);
-    border-radius: 6px;
-    padding: 7px 9px;
+    border-radius: 7px;
+    padding: 8px 10px;
     font-size: 12px;
     color: var(--text-primary);
-    outline: none;
   }
 
   .hash-line {
@@ -537,30 +1195,30 @@
   .hash-line code {
     word-break: break-all;
     color: var(--text-secondary);
-    background: var(--bg-app);
-    padding: 4px 6px;
-    border-radius: 4px;
+    background: var(--bg-input);
+    padding: 5px 8px;
+    border-radius: 5px;
   }
 
   .error-box {
-    padding: 8px 10px;
-    border-radius: 6px;
-    background: rgba(248, 113, 113, 0.14);
-    border: 1px solid rgba(248, 113, 113, 0.4);
+    padding: 9px 12px;
+    border-radius: 7px;
+    background: var(--danger-soft);
+    border: 1px solid var(--danger);
     color: var(--danger);
     font-size: 12px;
   }
 
   .ok-box {
-    padding: 10px 12px;
-    border-radius: 6px;
-    background: rgba(52, 211, 153, 0.12);
-    border: 1px solid rgba(52, 211, 153, 0.4);
+    padding: 12px 14px;
+    border-radius: 8px;
+    background: var(--success-soft);
+    border: 1px solid var(--success);
     color: var(--success);
     font-size: 12px;
     display: flex;
     flex-direction: column;
-    gap: 4px;
+    gap: 5px;
   }
 
   .small-path {
@@ -570,7 +1228,7 @@
   }
 
   .footnote {
-    font-size: 11px;
+    font-size: 11.5px;
     color: var(--text-muted);
     text-align: center;
   }
@@ -578,18 +1236,37 @@
   .btn {
     background: var(--bg-panel);
     border: 1px solid var(--border-strong);
-    border-radius: 6px;
-    padding: 7px 13px;
+    border-radius: 7px;
+    padding: 7px 14px;
     font-size: 12px;
-    font-weight: 500;
+    font-weight: 550;
+    color: var(--text-primary);
     cursor: pointer;
+    transition: background 120ms ease, border-color 120ms ease;
+  }
+
+  .btn:hover:not(:disabled) {
+    border-color: var(--accent);
+  }
+
+  .btn.subtle {
+    background: transparent;
+    border-color: var(--border-subtle);
+    color: var(--text-secondary);
+    padding: 5px 10px;
+    font-size: 11.5px;
   }
 
   .btn.primary {
     background: var(--accent);
     border-color: var(--accent);
-    color: #082f49;
-    font-weight: 650;
+    color: var(--text-on-accent);
+    font-weight: 600;
+  }
+
+  .btn.primary:hover:not(:disabled) {
+    background: var(--accent-hover);
+    border-color: var(--accent-hover);
   }
 
   .btn.danger:hover {

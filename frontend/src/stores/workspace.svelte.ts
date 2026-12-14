@@ -1,4 +1,13 @@
 import * as api from '../lib/api';
+import {
+  applyAppearanceToDocument,
+  DEFAULT_APPEARANCE,
+  getThemePreset,
+  loadCachedAppearance,
+  normalizeAppearance,
+  saveCachedAppearance,
+  type AppearanceSettings,
+} from '../lib/appearance';
 import type {
   AppVersionInfo,
   BrowserStatus,
@@ -94,7 +103,10 @@ export class WorkspaceStore {
     defaultManifestUrl: '',
   });
   settingsModalOpen = $state(false);
-  settingsInitialTab = $state<'license' | 'updates'>('license');
+  settingsInitialTab = $state<'appearance' | 'license' | 'updates'>('appearance');
+  appearance = $state<AppearanceSettings>(loadCachedAppearance());
+
+  isDarkTheme = $derived(getThemePreset(this.appearance.themeId).kind === 'dark');
 
   statusMessage = $state('');
   startupWarnings = $state<string[]>([]);
@@ -157,6 +169,7 @@ export class WorkspaceStore {
       this.refreshTeamConfig(),
       this.refreshGit(),
       this.refreshLicenseAndVersion(),
+      this.refreshAppearance(),
       api
         .getStartupWarnings()
         .then((warnings) => {
@@ -941,7 +954,42 @@ export class WorkspaceStore {
     }
   }
 
-  openSettingsModal(tab: 'license' | 'updates'): void {
+  async refreshAppearance(): Promise<void> {
+    try {
+      const loaded = await api.getAppearanceSettings();
+      this.appearance = loaded;
+      applyAppearanceToDocument(loaded);
+      saveCachedAppearance(loaded);
+    } catch {
+      applyAppearanceToDocument(this.appearance);
+    }
+  }
+
+  async updateAppearance(patch: Partial<AppearanceSettings>): Promise<void> {
+    const next = normalizeAppearance({ ...this.appearance, ...patch });
+    this.appearance = next;
+    applyAppearanceToDocument(next);
+    saveCachedAppearance(next);
+    try {
+      await api.saveAppearanceSettings(next);
+    } catch {
+      // Cached in localStorage even if backend save is unavailable
+    }
+  }
+
+  async resetAppearance(): Promise<void> {
+    await this.updateAppearance(DEFAULT_APPEARANCE);
+    this.notify('Reset appearance to defaults', 2000);
+  }
+
+  adjustEditorFontSize(delta: number): void {
+    const nextSize = Math.max(12, Math.min(22, this.appearance.editorFontSize + delta));
+    if (nextSize === this.appearance.editorFontSize) return;
+    void this.updateAppearance({ editorFontSize: nextSize });
+    this.notify(`Editor font size: ${nextSize}px`, 1400);
+  }
+
+  openSettingsModal(tab: 'appearance' | 'license' | 'updates' = 'appearance'): void {
     this.settingsInitialTab = tab;
     this.settingsModalOpen = true;
   }

@@ -1,6 +1,8 @@
 <script lang="ts">
+  import { getFontPreset, getThemePreset, type AppearanceSettings } from '../lib/appearance';
   import type { CursorMetrics, GitRepoSummary, LicenseStatus, OpenTab, PullRequest } from '../lib/types';
   import { languageLabelForFile } from '../editor/cmSetup';
+  import Icon from './Icon.svelte';
 
   interface Props {
     workspaceName: string;
@@ -8,6 +10,7 @@
     activePR: PullRequest | null;
     activeFileCommentCount: number;
     licenseStatus: LicenseStatus;
+    appearance: AppearanceSettings;
     appVersion: string;
     activeTab: OpenTab | null;
     cursor: CursorMetrics;
@@ -15,7 +18,7 @@
     showPreview: boolean;
     statusMessage: string;
     onOpenGit: () => void;
-    onOpenSettings: (tab: 'license' | 'updates') => void;
+    onOpenSettings: (tab: 'appearance' | 'license' | 'updates') => void;
     onToggleScrollSync: () => void;
     onTogglePreview: () => void;
     onOpenExport: () => void;
@@ -28,6 +31,7 @@
     activePR,
     activeFileCommentCount,
     licenseStatus,
+    appearance,
     appVersion,
     activeTab,
     cursor,
@@ -43,41 +47,45 @@
   }: Props = $props();
 
   let languageLabel = $derived(activeTab ? languageLabelForFile(activeTab.path) : 'Plain Text');
+  let themeName = $derived(getThemePreset(appearance.themeId).name);
+  let editorFontName = $derived(getFontPreset(appearance.editorFont).name);
 </script>
 
 <footer class="statusbar">
   <div class="left">
-    <span class="badge workspace">{workspaceName || 'No Workspace'}</span>
+    <span class="workspace">{workspaceName || 'No Workspace'}</span>
     {#if gitSummary.isRepo}
       <button
         type="button"
-        class="branch-btn"
+        class="status-pill mono"
         onclick={onOpenGit}
         title="Open Git & Team Panel (Ctrl+Shift+G)"
       >
-        ⎇ {gitSummary.branch || 'detached'}
-        {#if gitSummary.ahead > 0}↑{gitSummary.ahead}{/if}
-        {#if gitSummary.behind > 0}↓{gitSummary.behind}{/if}
+        <Icon name="git-branch" size={12} />
+        <span>{gitSummary.branch || 'detached'}</span>
+        {#if gitSummary.ahead > 0}<span class="delta">↑{gitSummary.ahead}</span>{/if}
+        {#if gitSummary.behind > 0}<span class="delta">↓{gitSummary.behind}</span>{/if}
       </button>
     {/if}
     {#if activePR}
       <button
         type="button"
-        class="pr-btn"
+        class="status-pill accent mono"
         onclick={onOpenGit}
         title={`Active review: #${activePR.number} ${activePR.title}`}
       >
-        PR #{activePR.number}{activeFileCommentCount > 0 ? ` · 💬${activeFileCommentCount}` : ''}
+        <span>PR #{activePR.number}</span>
+        {#if activeFileCommentCount > 0}
+          <span class="pr-comments"><Icon name="message" size={11} /> {activeFileCommentCount}</span>
+        {/if}
       </button>
     {/if}
     {#if activeTab}
       <span class="filepath" title={activeTab.path}>{activeTab.path}</span>
       {#if activeTab.dirty}
-        <span class="dirty-tag">Unsaved</span>
+        <span class="state-dot dirty" title="Unsaved changes">● Unsaved</span>
       {:else if activeTab.externallyModified}
-        <span class="external-tag">Changed on disk</span>
-      {:else}
-        <span class="saved-tag">Saved</span>
+        <span class="state-dot external">● Changed on disk</span>
       {/if}
     {/if}
     {#if statusMessage}
@@ -97,11 +105,23 @@
     <button
       type="button"
       class="status-btn"
+      onclick={() => onOpenSettings('appearance')}
+      title={`Theme: ${themeName} · Font: ${editorFontName} (${appearance.editorFontSize}px) — click to customize (Ctrl+,)`}
+    >
+      <Icon name="palette" size={12} />
+      <span>{themeName}</span>
+      <span class="font-chip">{appearance.editorFontSize}px</span>
+    </button>
+
+    <button
+      type="button"
+      class="status-btn"
       class:active={scrollSyncEnabled}
       onclick={onToggleScrollSync}
       title="Toggle synchronized editor/preview scrolling"
     >
-      Sync: {scrollSyncEnabled ? 'ON' : 'OFF'}
+      <Icon name="link" size={12} />
+      <span>Sync</span>
     </button>
 
     <button
@@ -111,7 +131,8 @@
       onclick={onTogglePreview}
       title="Toggle live preview pane (Ctrl+\)"
     >
-      Preview
+      <Icon name={showPreview ? 'eye' : 'eye-off'} size={12} />
+      <span>Preview</span>
     </button>
 
     {#if activeTab}
@@ -121,7 +142,8 @@
         onclick={onOpenExport}
         title="Export active document as HTML or PDF (Ctrl+E)"
       >
-        Export
+        <Icon name="export" size={12} />
+        <span>Export</span>
       </button>
     {/if}
 
@@ -132,7 +154,8 @@
       onclick={() => onOpenSettings('license')}
       title="Enterprise License & Auto-Updater"
     >
-      {licenseStatus.valid ? `★ ${licenseStatus.license?.organization || 'Enterprise'}` : `v${appVersion}`}
+      <Icon name="shield" size={12} />
+      <span>{licenseStatus.valid ? licenseStatus.license?.organization || 'Enterprise' : `v${appVersion}`}</span>
     </button>
 
     <button
@@ -141,7 +164,7 @@
       onclick={onOpenCommands}
       title="Open Command Palette (Ctrl+Shift+P)"
     >
-      ⌘ Palette
+      <Icon name="command" size={12} />
     </button>
   </div>
 </footer>
@@ -154,7 +177,7 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 0 10px;
+    padding: 0 12px;
     font-size: 11.5px;
     color: var(--text-secondary);
     user-select: none;
@@ -166,41 +189,42 @@
   .right {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 6px;
     min-width: 0;
   }
 
   .workspace {
-    color: var(--accent);
+    color: var(--text-heading);
     font-weight: 600;
+    margin-right: 2px;
   }
 
   .filepath {
-    color: var(--text-secondary);
+    color: var(--text-muted);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    max-width: 340px;
+    max-width: 300px;
+    font-size: 11px;
   }
 
-  .dirty-tag {
+  .state-dot {
+    font-size: 11px;
+    font-weight: 550;
+  }
+
+  .state-dot.dirty {
     color: var(--dirty);
-    font-weight: 500;
   }
 
-  .saved-tag {
-    color: var(--success);
-    opacity: 0.85;
-  }
-
-  .external-tag {
-    color: #fb923c;
-    font-weight: 500;
+  .state-dot.external {
+    color: var(--warning);
   }
 
   .toast {
     color: var(--accent);
     margin-left: 6px;
+    font-weight: 500;
   }
 
   .metric {
@@ -213,47 +237,55 @@
     color: var(--border-strong);
   }
 
+  .status-pill,
   .status-btn {
     background: transparent;
     border: 1px solid transparent;
-    border-radius: 4px;
-    padding: 1px 6px;
+    border-radius: 5px;
+    padding: 2px 7px;
     font-size: 11px;
     cursor: pointer;
     color: var(--text-muted);
-    transition: background 120ms ease, color 120ms ease;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    transition: background 110ms ease, color 110ms ease;
+    white-space: nowrap;
   }
 
+  .status-pill {
+    color: var(--text-secondary);
+  }
+
+  .status-pill:hover,
   .status-btn:hover {
     background: var(--bg-hover);
     color: var(--text-primary);
   }
 
-  .status-btn.active {
+  .status-btn.active,
+  .status-pill.accent {
     color: var(--accent);
     background: var(--accent-soft);
   }
 
-  .branch-btn,
-  .pr-btn {
-    background: transparent;
-    border: 1px solid transparent;
-    border-radius: 4px;
-    padding: 1px 6px;
+  .font-chip {
     font-family: var(--font-mono);
-    font-size: 11px;
-    cursor: pointer;
-    color: var(--text-secondary);
+    font-size: 10px;
+    opacity: 0.78;
   }
 
-  .branch-btn:hover,
-  .pr-btn:hover {
-    background: var(--bg-hover);
-    color: var(--text-primary);
-  }
-
-  .pr-btn {
+  .delta {
     color: var(--accent);
-    background: var(--accent-soft);
+  }
+
+  .pr-comments {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+  }
+
+  .mono {
+    font-family: var(--font-mono);
   }
 </style>

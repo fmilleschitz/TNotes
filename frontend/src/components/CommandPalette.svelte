@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { CommandItem, FileNode, PaletteMode } from '../lib/types';
+  import Icon from './Icon.svelte';
 
   interface Props {
     open: boolean;
@@ -139,12 +140,12 @@
       tabindex="-1"
     >
       <div class="input-row">
-        <span class="prompt-icon">{isCommandSearch ? '⌘' : '⌕'}</span>
+        <span class="prompt-icon"><Icon name={isCommandSearch ? 'command' : 'search'} size={15} /></span>
         <input
           bind:this={inputEl}
           bind:value={query}
           class="palette-input"
-          placeholder="Type file name or '>' for commands..."
+          placeholder="Type file name or '>' for commands, themes & fonts..."
           onkeydown={handleKeyDown}
         />
         <span class="hint">ESC</span>
@@ -202,8 +203,8 @@
   .backdrop {
     position: fixed;
     inset: 0;
-    background: rgba(5, 8, 15, 0.62);
-    backdrop-filter: blur(2px);
+    background: var(--backdrop-bg);
+    backdrop-filter: blur(4px);
     display: flex;
     justify-content: center;
     align-items: flex-start;
@@ -212,11 +213,11 @@
   }
 
   .palette {
-    width: min(620px, 90vw);
+    width: min(640px, 90vw);
     background: var(--bg-elevated);
     border: 1px solid var(--border-strong);
-    border-radius: 10px;
-    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
+    border-radius: 13px;
+    box-shadow: var(--shadow-modal);
     overflow: hidden;
   }
 
@@ -224,15 +225,15 @@
     display: flex;
     align-items: center;
     gap: 10px;
-    padding: 12px 14px;
+    padding: 13px 16px;
     border-bottom: 1px solid var(--border-subtle);
   }
 
   .prompt-icon {
     color: var(--accent);
-    font-size: 14px;
-    width: 18px;
-    text-align: center;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
   }
 
   .palette-input {
@@ -240,27 +241,33 @@
     background: transparent;
     border: none;
     outline: none;
+    box-shadow: none;
     font-size: 14px;
     color: var(--text-primary);
   }
 
+  .palette-input:focus-visible {
+    box-shadow: none;
+  }
+
   .hint {
-    font-size: 10.5px;
+    font-size: 10px;
     font-family: var(--font-mono);
     color: var(--text-muted);
     padding: 2px 6px;
-    border: 1px solid var(--border-strong);
-    border-radius: 4px;
+    border: 1px solid var(--border-subtle);
+    border-radius: 5px;
+    background: var(--bg-input);
   }
 
   .results {
-    max-height: 360px;
+    max-height: 380px;
     overflow-y: auto;
     padding: 6px;
   }
 
   .empty {
-    padding: 22px;
+    padding: 24px;
     text-align: center;
     color: var(--text-muted);
     font-size: 12.5px;
@@ -270,8 +277,8 @@
     width: 100%;
     background: transparent;
     border: none;
-    border-radius: 6px;
-    padding: 8px 10px;
+    border-radius: 7px;
+    padding: 8px 11px;
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -279,11 +286,12 @@
     cursor: pointer;
     text-align: left;
     color: var(--text-secondary);
+    transition: background 90ms ease, color 90ms ease;
   }
 
   .item.selected {
-    background: var(--bg-active);
-    color: #f8fafc;
+    background: var(--accent-soft);
+    color: var(--text-heading);
   }
 
   .item-main {

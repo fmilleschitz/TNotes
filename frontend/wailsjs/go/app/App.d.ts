@@ -34,6 +34,8 @@ export function ExportPDFDialog(arg1:string,arg2:string,arg3:app.PDFExportOption
 
 export function GetAppVersion():Promise<app.AppVersionInfo>;
 
+export function GetAppearanceSettings():Promise<app.AppearanceSettings>;
+
 export function GetFileTree():Promise<Array<app.FileNode>>;
 
 export function GetLicenseStatus():Promise<license.Status>;
@@ -107,6 +109,8 @@ export function RenamePath(arg1:string,arg2:string):Promise<void>;
 export function RenderDocument(arg1:string,arg2:string):Promise<string>;
 
 export function RenderMarkdown(arg1:string):Promise<string>;
+
+export function SaveAppearanceSettings(arg1:app.AppearanceSettings):Promise<app.AppearanceSettings>;
 
 export function SaveCodeNote(arg1:snippets.CodeNote):Promise<snippets.CodeNote>;
 

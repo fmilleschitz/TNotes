@@ -247,8 +247,8 @@
   .backdrop {
     position: fixed;
     inset: 0;
-    background: rgba(5, 8, 15, 0.68);
-    backdrop-filter: blur(2px);
+    background: var(--backdrop-bg);
+    backdrop-filter: blur(4px);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -256,11 +256,11 @@
   }
 
   .modal {
-    width: min(540px, 92vw);
+    width: min(550px, 92vw);
     background: var(--bg-elevated);
     border: 1px solid var(--border-strong);
-    border-radius: 11px;
-    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
+    border-radius: 14px;
+    box-shadow: var(--shadow-modal);
     overflow: hidden;
   }
 
@@ -359,13 +359,12 @@
 
   .field input,
   .field select {
-    background: var(--bg-app);
+    background: var(--bg-input);
     border: 1px solid var(--border-strong);
-    border-radius: 6px;
-    padding: 7px 9px;
+    border-radius: 7px;
+    padding: 7px 10px;
     font-size: 12.5px;
     color: var(--text-primary);
-    outline: none;
   }
 
   .field input:focus,
@@ -469,8 +468,13 @@
   .btn.primary {
     background: var(--accent);
     border-color: var(--accent);
-    color: #082f49;
-    font-weight: 650;
+    color: var(--text-on-accent);
+    font-weight: 600;
+  }
+
+  .btn.primary:hover:not(:disabled) {
+    background: var(--accent-hover);
+    border-color: var(--accent-hover);
   }
 
   .btn:disabled {
@@ -481,10 +485,10 @@
   .team-css-note {
     font-size: 11.5px;
     color: var(--success);
-    background: rgba(52, 211, 153, 0.08);
-    border: 1px solid rgba(52, 211, 153, 0.25);
-    border-radius: 6px;
-    padding: 6px 10px;
+    background: var(--success-soft);
+    border: 1px solid var(--success);
+    border-radius: 7px;
+    padding: 7px 10px;
   }
 
   .team-css-note code {

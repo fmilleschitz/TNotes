@@ -46,11 +46,12 @@ import type { CursorMetrics, FormattingRules, Snippet } from '../lib/types';
 import { createSnippetCompletionSource } from './snippets';
 import { reviewCommentsExtension } from './reviewComments';
 
-// Shared Compartments allow live reconfiguration of formatting rules & lazy language grammars (BUG-08, OPT-06.1).
+// Shared Compartments allow live reconfiguration of formatting rules, theme & lazy language grammars.
 export const languageCompartment = new Compartment();
 export const tabSizeCompartment = new Compartment();
 export const indentUnitCompartment = new Compartment();
 export const lineWrapCompartment = new Compartment();
+export const themeCompartment = new Compartment();
 
 /**
  * Lazy-loaded Lezer language registry for Markdown fenced code blocks and standalone code files (OPT-06.1).
@@ -176,103 +177,122 @@ export function languageLabelForFile(filePath: string): string {
 }
 
 export const tnotesHighlightStyle = HighlightStyle.define([
-  { tag: tags.heading1, color: '#93c5fd', fontWeight: '700', fontSize: '1.28em' },
-  { tag: tags.heading2, color: '#a5b4fc', fontWeight: '700', fontSize: '1.16em' },
-  { tag: tags.heading3, color: '#c4b5fd', fontWeight: '600', fontSize: '1.08em' },
-  { tag: [tags.heading4, tags.heading5, tags.heading6], color: '#ddd6fe', fontWeight: '600' },
-  { tag: tags.strong, fontWeight: '700', color: '#f8fafc' },
-  { tag: tags.emphasis, fontStyle: 'italic', color: '#e2e8f0' },
-  { tag: tags.strikethrough, textDecoration: 'line-through', color: '#64748b' },
-  { tag: tags.link, color: '#38bdf8', textDecoration: 'underline' },
-  { tag: tags.url, color: '#38bdf8' },
-  { tag: tags.quote, color: '#94a3b8', fontStyle: 'italic' },
-  { tag: tags.monospace, color: '#7dd3fc', fontFamily: 'var(--font-mono)' },
-  { tag: tags.keyword, color: '#c084fc' },
-  { tag: [tags.operator, tags.punctuation], color: '#94a3b8' },
-  { tag: [tags.string, tags.special(tags.string)], color: '#86efac' },
-  { tag: [tags.number, tags.bool, tags.null], color: '#fbbf24' },
-  { tag: [tags.function(tags.variableName), tags.function(tags.propertyName)], color: '#60a5fa' },
-  { tag: [tags.typeName, tags.className, tags.namespace], color: '#f472b6' },
-  { tag: [tags.variableName, tags.propertyName], color: '#e2e8f0' },
-  { tag: [tags.comment, tags.meta], color: '#64748b', fontStyle: 'italic' },
-  { tag: tags.tagName, color: '#f87171' },
-  { tag: tags.attributeName, color: '#fbbf24' },
-  { tag: tags.processingInstruction, color: '#64748b' },
+  { tag: tags.heading1, color: 'var(--syn-heading1)', fontWeight: '700', fontSize: '1.26em' },
+  { tag: tags.heading2, color: 'var(--syn-heading2)', fontWeight: '700', fontSize: '1.15em' },
+  { tag: tags.heading3, color: 'var(--syn-heading3)', fontWeight: '600', fontSize: '1.07em' },
+  { tag: [tags.heading4, tags.heading5, tags.heading6], color: 'var(--syn-heading3)', fontWeight: '600' },
+  { tag: tags.strong, fontWeight: '700', color: 'var(--text-heading)' },
+  { tag: tags.emphasis, fontStyle: 'italic', color: 'var(--text-primary)' },
+  { tag: tags.strikethrough, textDecoration: 'line-through', color: 'var(--text-muted)' },
+  { tag: tags.link, color: 'var(--syn-link)', textDecoration: 'underline' },
+  { tag: tags.url, color: 'var(--syn-link)' },
+  { tag: tags.quote, color: 'var(--text-secondary)', fontStyle: 'italic' },
+  { tag: tags.monospace, color: 'var(--syn-code)', fontFamily: 'var(--font-mono)' },
+  { tag: tags.keyword, color: 'var(--syn-keyword)' },
+  { tag: [tags.operator, tags.punctuation], color: 'var(--syn-operator)' },
+  { tag: [tags.string, tags.special(tags.string)], color: 'var(--syn-string)' },
+  { tag: [tags.number, tags.bool, tags.null], color: 'var(--syn-number)' },
+  { tag: [tags.function(tags.variableName), tags.function(tags.propertyName)], color: 'var(--syn-func)' },
+  { tag: [tags.typeName, tags.className, tags.namespace], color: 'var(--syn-type)' },
+  { tag: [tags.variableName, tags.propertyName], color: 'var(--syn-var)' },
+  { tag: [tags.comment, tags.meta], color: 'var(--syn-comment)', fontStyle: 'italic' },
+  { tag: tags.tagName, color: 'var(--syn-tag)' },
+  { tag: tags.attributeName, color: 'var(--syn-attr)' },
+  { tag: tags.processingInstruction, color: 'var(--syn-comment)' },
 ]);
 
-export const tnotesEditorTheme = EditorView.theme(
-  {
-    '&': {
-      height: '100%',
-      backgroundColor: 'var(--bg-editor)',
-      color: 'var(--text-primary)',
-      fontSize: '14px',
-      fontFamily: 'var(--font-mono)',
+export function buildEditorTheme(isDark: boolean): Extension {
+  return EditorView.theme(
+    {
+      '&': {
+        height: '100%',
+        backgroundColor: 'var(--bg-editor)',
+        color: 'var(--text-primary)',
+        fontSize: 'var(--editor-font-size, 14px)',
+        fontFamily: 'var(--font-editor, var(--font-mono))',
+        fontFeatureSettings: 'var(--editor-font-ligatures, "calt" 1, "liga" 1)',
+      },
+      '.cm-scroller': {
+        overflow: 'auto',
+        fontFamily: 'var(--font-editor, var(--font-mono))',
+        lineHeight: 'var(--editor-line-height, 1.7)',
+        padding: '18px 0 80px 0',
+      },
+      '.cm-content': {
+        caretColor: 'var(--accent)',
+        padding: '0 28px 0 12px',
+      },
+      '.cm-cursor, .cm-dropCursor': {
+        borderLeftColor: 'var(--accent)',
+        borderLeftWidth: '2px',
+      },
+      '&.cm-focused .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection': {
+        backgroundColor: 'var(--cm-selection)',
+      },
+      '.cm-activeLine': {
+        backgroundColor: 'var(--cm-active-line)',
+      },
+      '.cm-gutters': {
+        backgroundColor: 'var(--bg-editor)',
+        color: 'var(--cm-gutter)',
+        border: 'none',
+        paddingLeft: '12px',
+        paddingRight: '8px',
+        userSelect: 'none',
+      },
+      '.cm-activeLineGutter': {
+        backgroundColor: 'transparent',
+        color: 'var(--cm-gutter-active)',
+        fontWeight: '600',
+      },
+      '.cm-foldGutter .cm-gutterElement': {
+        color: 'var(--cm-gutter)',
+        cursor: 'pointer',
+      },
+      '.cm-matchingBracket': {
+        backgroundColor: 'var(--cm-match-bracket)',
+        outline: '1px solid var(--accent-border)',
+        borderRadius: '2px',
+      },
+      '.cm-selectionMatch': {
+        backgroundColor: 'var(--cm-search-match)',
+        borderRadius: '2px',
+      },
+      '.cm-panels': {
+        backgroundColor: 'var(--bg-panel)',
+        color: 'var(--text-primary)',
+        borderBottom: '1px solid var(--border-subtle)',
+      },
+      '.cm-searchMatch': {
+        backgroundColor: 'var(--cm-search-match)',
+        outline: '1px solid var(--dirty)',
+        borderRadius: '2px',
+      },
+      '.cm-searchMatch.cm-searchMatch-selected': {
+        backgroundColor: 'var(--cm-search-selected)',
+      },
+      '.cm-tooltip': {
+        backgroundColor: 'var(--bg-elevated)',
+        border: '1px solid var(--border-strong)',
+        borderRadius: '8px',
+        boxShadow: 'var(--shadow-modal)',
+        color: 'var(--text-primary)',
+        overflow: 'hidden',
+      },
+      '.cm-tooltip-autocomplete > ul > li[aria-selected]': {
+        backgroundColor: 'var(--accent-soft)',
+        color: 'var(--text-heading)',
+      },
     },
-    '.cm-scroller': {
-      overflow: 'auto',
-      fontFamily: 'var(--font-mono)',
-      lineHeight: '1.65',
-      padding: '12px 0 64px 0',
-    },
-    '.cm-content': {
-      caretColor: '#38bdf8',
-      padding: '0 24px 0 8px',
-    },
-    '.cm-cursor, .cm-dropCursor': {
-      borderLeftColor: '#38bdf8',
-      borderLeftWidth: '2px',
-    },
-    '&.cm-focused .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection': {
-      backgroundColor: 'rgba(56, 189, 248, 0.22)',
-    },
-    '.cm-activeLine': {
-      backgroundColor: 'rgba(148, 163, 184, 0.06)',
-    },
-    '.cm-gutters': {
-      backgroundColor: 'var(--bg-editor)',
-      color: '#475569',
-      border: 'none',
-      paddingLeft: '8px',
-      paddingRight: '8px',
-      userSelect: 'none',
-    },
-    '.cm-activeLineGutter': {
-      backgroundColor: 'transparent',
-      color: '#94a3b8',
-    },
-    '.cm-foldGutter .cm-gutterElement': {
-      color: '#475569',
-      cursor: 'pointer',
-    },
-    '.cm-matchingBracket': {
-      backgroundColor: 'rgba(56, 189, 248, 0.2)',
-      outline: '1px solid rgba(56, 189, 248, 0.45)',
-    },
-    '.cm-selectionMatch': {
-      backgroundColor: 'rgba(251, 191, 36, 0.16)',
-    },
-    '.cm-panels': {
-      backgroundColor: 'var(--bg-panel)',
-      color: 'var(--text-primary)',
-      borderBottom: '1px solid var(--border-subtle)',
-    },
-    '.cm-searchMatch': {
-      backgroundColor: 'rgba(251, 191, 36, 0.25)',
-      outline: '1px solid rgba(251, 191, 36, 0.5)',
-    },
-    '.cm-searchMatch.cm-searchMatch-selected': {
-      backgroundColor: 'rgba(56, 189, 248, 0.35)',
-    },
-    '.cm-tooltip': {
-      backgroundColor: 'var(--bg-elevated)',
-      border: '1px solid var(--border-strong)',
-      borderRadius: '6px',
-      color: 'var(--text-primary)',
-    },
-  },
-  { dark: true }
-);
+    { dark: isDark }
+  );
+}
+
+export const tnotesEditorTheme = buildEditorTheme(true);
+
+export function reconfigureThemeEffect(isDark: boolean): StateEffect<unknown> {
+  return themeCompartment.reconfigure(buildEditorTheme(isDark));
+}
 
 export interface EditorCallbacks {
   onChange: (doc: string) => void;
@@ -280,6 +300,7 @@ export interface EditorCallbacks {
   onSave: () => void;
   getSnippets: () => Snippet[];
   formatting?: FormattingRules;
+  isDarkTheme?: boolean;
 }
 
 /**
@@ -385,7 +406,7 @@ export function createEditorState(
     reviewCommentsExtension(),
     languageCompartment.of(languageExtensionForFile(filePath)),
     syntaxHighlighting(tnotesHighlightStyle),
-    tnotesEditorTheme,
+    themeCompartment.of(buildEditorTheme(callbacks.isDarkTheme ?? true)),
     keymap.of([
       {
         key: 'Mod-s',

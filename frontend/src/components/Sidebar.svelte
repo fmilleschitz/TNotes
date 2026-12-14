@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { FileNode } from '../lib/types';
   import FileTreeNode from './FileTreeNode.svelte';
+  import Icon from './Icon.svelte';
 
   interface Props {
     workspaceName: string;
@@ -113,44 +114,51 @@
         type="button"
         class="icon-btn"
         title="New File"
+        aria-label="New File"
         onclick={() => startCreate('file')}
       >
-        +F
+        <Icon name="file-plus" size={14} />
       </button>
       <button
         type="button"
         class="icon-btn"
         title="New Folder"
+        aria-label="New Folder"
         onclick={() => startCreate('folder')}
       >
-        +D
+        <Icon name="folder-plus" size={14} />
       </button>
       <button
         type="button"
         class="icon-btn"
         title="Refresh File Tree"
+        aria-label="Refresh File Tree"
         onclick={onRefresh}
       >
-        ↻
+        <Icon name="refresh" size={13} />
       </button>
       <button
         type="button"
         class="icon-btn"
         title="Open Workspace Folder"
+        aria-label="Open Workspace Folder"
         onclick={onOpenWorkspace}
       >
-        📂
+        <Icon name="folder-open" size={14} />
       </button>
     </div>
   </div>
 
   <div class="filter-box">
-    <input
-      type="text"
-      class="filter-input"
-      placeholder="Filter files..."
-      bind:value={filterText}
-    />
+    <div class="filter-wrap">
+      <span class="filter-icon"><Icon name="search" size={13} /></span>
+      <input
+        type="text"
+        class="filter-input"
+        placeholder="Filter files..."
+        bind:value={filterText}
+      />
+    </div>
   </div>
 
   {#if creatingMode}
@@ -261,13 +269,15 @@
   .icon-btn {
     background: transparent;
     border: 1px solid transparent;
-    color: var(--text-secondary);
-    border-radius: 4px;
-    padding: 3px 5px;
-    font-size: 11px;
-    font-weight: 600;
+    color: var(--text-muted);
+    border-radius: 6px;
+    width: 24px;
+    height: 24px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     cursor: pointer;
-    line-height: 1;
+    transition: background 110ms ease, color 110ms ease;
   }
 
   .icon-btn:hover {
@@ -276,19 +286,33 @@
   }
 
   .filter-box {
-    padding: 8px 8px 4px 8px;
+    padding: 8px 10px 6px 10px;
     flex-shrink: 0;
+  }
+
+  .filter-wrap {
+    position: relative;
+    display: flex;
+    align-items: center;
+  }
+
+  .filter-icon {
+    position: absolute;
+    left: 9px;
+    color: var(--text-muted);
+    display: inline-flex;
+    pointer-events: none;
   }
 
   .filter-input {
     width: 100%;
-    background: var(--bg-app);
+    background: var(--bg-input);
     border: 1px solid var(--border-subtle);
-    border-radius: 5px;
-    padding: 5px 8px;
+    border-radius: 7px;
+    padding: 6px 9px 6px 28px;
     font-size: 12px;
     color: var(--text-primary);
-    outline: none;
+    transition: border-color 120ms ease;
   }
 
   .filter-input:focus {
@@ -296,7 +320,7 @@
   }
 
   .create-form {
-    padding: 6px 8px;
+    padding: 8px 10px;
     background: var(--bg-panel);
     border-bottom: 1px solid var(--border-subtle);
   }
@@ -309,12 +333,11 @@
 
   .create-input {
     width: 100%;
-    background: var(--bg-app);
+    background: var(--bg-input);
     border: 1px solid var(--accent);
-    border-radius: 4px;
-    padding: 4px 7px;
+    border-radius: 6px;
+    padding: 5px 8px;
     font-size: 12px;
-    outline: none;
   }
 
   .tree-scroll {

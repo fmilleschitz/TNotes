@@ -16,6 +16,28 @@ export namespace app {
 	        this.defaultManifestUrl = source["defaultManifestUrl"];
 	    }
 	}
+	export class AppearanceSettings {
+	    themeId: string;
+	    editorFont: string;
+	    previewFont: string;
+	    editorFontSize: number;
+	    editorLineHeight: number;
+	    fontLigatures: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new AppearanceSettings(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.themeId = source["themeId"];
+	        this.editorFont = source["editorFont"];
+	        this.previewFont = source["previewFont"];
+	        this.editorFontSize = source["editorFontSize"];
+	        this.editorLineHeight = source["editorLineHeight"];
+	        this.fontLigatures = source["fontLigatures"];
+	    }
+	}
 	export class FileContent {
 	    path: string;
 	    name: string;

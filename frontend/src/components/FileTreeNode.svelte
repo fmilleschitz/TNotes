@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { FileNode } from '../lib/types';
   import FileTreeNode from './FileTreeNode.svelte';
+  import Icon from './Icon.svelte';
 
   interface Props {
     node: FileNode;
@@ -128,8 +129,8 @@
     }}
   >
     {#if node.isDir}
-      <span class="chevron" class:open={isExpanded}>▸</span>
-      <span class="folder-icon">{isExpanded ? '📂' : '📁'}</span>
+      <span class="chevron" class:open={isExpanded}><Icon name="chevron-right" size={12} /></span>
+      <span class="folder-icon"><Icon name={isExpanded ? 'folder-open' : 'folder'} size={14} /></span>
     {:else}
       <span class="chevron-spacer"></span>
       <span class="file-badge" style={`color: ${badge.color}`}>{badge.text}</span>
@@ -168,29 +169,32 @@
             type="button"
             class="row-action-btn"
             title={`New file in ${node.name}`}
+            aria-label={`New file in ${node.name}`}
             onclick={(e) => {
               e.stopPropagation();
               onCreateFileIn(node.path);
             }}
           >
-            +
+            <Icon name="plus" size={12} />
           </button>
         {/if}
         <button
           type="button"
           class="row-action-btn"
           title={`Rename ${node.name} (F2)`}
+          aria-label={`Rename ${node.name}`}
           onclick={(e) => {
             e.stopPropagation();
             startRename();
           }}
         >
-          ✎
+          <Icon name="pencil" size={11} />
         </button>
         <button
           type="button"
           class="row-action-btn danger"
           title={`Delete ${node.name}`}
+          aria-label={`Delete ${node.name}`}
           onclick={(e) => {
             e.stopPropagation();
             const kind = node.isDir ? 'folder and all its contents' : 'file';
@@ -199,7 +203,7 @@
             }
           }}
         >
-          ×
+          <Icon name="trash" size={11} />
         </button>
       </span>
     {/if}
@@ -230,13 +234,13 @@
     display: flex;
     align-items: center;
     gap: 6px;
-    height: 27px;
+    height: 29px;
     padding-right: 8px;
     cursor: pointer;
     color: var(--text-secondary);
     font-size: 12.5px;
-    border-radius: 4px;
-    margin: 0 4px;
+    border-radius: 6px;
+    margin: 1px 6px;
     user-select: none;
     transition: background 90ms ease, color 90ms ease;
   }
@@ -247,16 +251,16 @@
   }
 
   .tree-row.active {
-    background: var(--bg-active);
-    color: #f8fafc;
+    background: var(--accent-soft);
+    color: var(--text-heading);
+    font-weight: 550;
   }
 
   .chevron {
-    width: 12px;
+    width: 14px;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    font-size: 10px;
     color: var(--text-muted);
     transition: transform 120ms ease;
     flex-shrink: 0;
@@ -267,14 +271,18 @@
   }
 
   .chevron-spacer {
-    width: 12px;
+    width: 14px;
     flex-shrink: 0;
   }
 
   .folder-icon {
-    font-size: 12px;
-    line-height: 1;
+    display: inline-flex;
+    color: var(--text-muted);
     flex-shrink: 0;
+  }
+
+  .tree-row:hover .folder-icon {
+    color: var(--accent);
   }
 
   .file-badge {
@@ -328,15 +336,13 @@
     background: transparent;
     border: none;
     color: var(--text-muted);
-    width: 18px;
-    height: 18px;
-    border-radius: 3px;
+    width: 20px;
+    height: 20px;
+    border-radius: 4px;
     display: inline-flex;
     align-items: center;
     justify-content: center;
     cursor: pointer;
-    font-size: 13px;
-    line-height: 1;
   }
 
   .row-action-btn:hover {
@@ -345,7 +351,7 @@
   }
 
   .row-action-btn.danger:hover {
-    background: rgba(248, 113, 113, 0.18);
+    background: var(--danger-soft);
     color: var(--danger);
   }
 </style>

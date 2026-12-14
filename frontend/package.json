@@ -29,6 +29,13 @@
     "@codemirror/search": "^6.5.9",
     "@codemirror/state": "^6.5.2",
     "@codemirror/view": "^6.36.4",
+    "@fontsource/fira-code": "^5.3.1",
+    "@fontsource/ibm-plex-mono": "^5.3.2",
+    "@fontsource/ibm-plex-sans": "^5.3.1",
+    "@fontsource/inter": "^5.3.2",
+    "@fontsource/jetbrains-mono": "^5.3.1",
+    "@fontsource/source-code-pro": "^5.3.2",
+    "@fontsource/source-serif-4": "^5.3.2",
     "@lezer/highlight": "^1.2.1",
     "katex": "^0.16.21",
     "svelte": "^5.20.0"

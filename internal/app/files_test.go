@@ -362,3 +362,43 @@ func TestAppMilestone4_OfflineLicenseAndVersion(t *testing.T) {
 		t.Fatalf("RemoveLicense failed: err=%v status=%+v", err, removed)
 	}
 }
+
+func TestAppAppearanceSettingsPersistence(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	ws := t.TempDir()
+
+	application := NewApp()
+	defer application.Shutdown(context.Background())
+
+	def := application.GetAppearanceSettings()
+	if def.ThemeID != "midnight" || def.EditorFont != "jetbrains-mono" || def.EditorFontSize != 14 {
+		t.Fatalf("unexpected default appearance: %+v", def)
+	}
+
+	if _, err := application.OpenWorkspace(ws); err != nil {
+		t.Fatalf("OpenWorkspace failed: %v", err)
+	}
+
+	saved, err := application.SaveAppearanceSettings(AppearanceSettings{
+		ThemeID:          "catppuccin-mocha",
+		EditorFont:       "fira-code",
+		PreviewFont:      "source-serif",
+		EditorFontSize:   16,
+		EditorLineHeight: 1.85,
+		FontLigatures:    false,
+	})
+	if err != nil {
+		t.Fatalf("SaveAppearanceSettings failed: %v", err)
+	}
+	if saved.ThemeID != "catppuccin-mocha" || saved.EditorFont != "fira-code" || saved.EditorLineHeight != 1.9 {
+		t.Fatalf("unexpected saved appearance: %+v", saved)
+	}
+
+	// Re-read in a fresh App instance pointing to the same config dir.
+	reloadedApp := NewApp()
+	defer reloadedApp.Shutdown(context.Background())
+	reloaded := reloadedApp.GetAppearanceSettings()
+	if reloaded != saved {
+		t.Fatalf("expected persisted appearance %+v, got %+v", saved, reloaded)
+	}
+}

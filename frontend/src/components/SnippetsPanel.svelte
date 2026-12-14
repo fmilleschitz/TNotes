@@ -342,27 +342,26 @@
 
   .icon-btn.accent {
     background: var(--accent-soft);
-    border-color: rgba(56, 189, 248, 0.35);
+    border-color: var(--accent-border);
     color: var(--accent);
   }
 
   .controls {
-    padding: 8px;
+    padding: 10px;
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: 7px;
     border-bottom: 1px solid var(--border-subtle);
     flex-shrink: 0;
   }
 
   .search-input {
     width: 100%;
-    background: var(--bg-app);
+    background: var(--bg-input);
     border: 1px solid var(--border-subtle);
-    border-radius: 5px;
-    padding: 5px 8px;
+    border-radius: 7px;
+    padding: 6px 9px;
     font-size: 12px;
-    outline: none;
   }
 
   .search-input:focus {
@@ -376,10 +375,10 @@
 
   .scope-tabs button {
     flex: 1;
-    background: var(--bg-app);
+    background: var(--bg-input);
     border: 1px solid var(--border-subtle);
-    border-radius: 4px;
-    padding: 3px 6px;
+    border-radius: 6px;
+    padding: 4px 6px;
     font-size: 11px;
     color: var(--text-muted);
     cursor: pointer;
@@ -387,16 +386,16 @@
 
   .scope-tabs button.active {
     background: var(--accent-soft);
-    border-color: rgba(56, 189, 248, 0.4);
+    border-color: var(--accent-border);
     color: var(--accent);
     font-weight: 600;
   }
 
   .tip-bar {
-    padding: 6px 10px;
+    padding: 7px 10px;
     font-size: 11px;
     color: var(--text-muted);
-    background: rgba(56, 189, 248, 0.04);
+    background: var(--accent-soft);
     border-bottom: 1px solid var(--border-subtle);
     line-height: 1.4;
   }
@@ -427,11 +426,12 @@
   .card {
     background: var(--bg-panel);
     border: 1px solid var(--border-subtle);
-    border-radius: 7px;
-    padding: 9px 10px;
+    border-radius: 9px;
+    padding: 10px 11px;
     display: flex;
     flex-direction: column;
-    gap: 5px;
+    gap: 6px;
+    box-shadow: var(--shadow-card);
   }
 
   .card-top {
@@ -469,7 +469,8 @@
 
   .badge.team {
     color: var(--success);
-    border-color: rgba(52, 211, 153, 0.35);
+    border-color: var(--success);
+    background: var(--success-soft);
   }
 
   .card-title {
@@ -486,13 +487,13 @@
 
   .card-preview {
     margin: 2px 0 0 0;
-    padding: 6px 8px;
-    background: var(--bg-app);
+    padding: 7px 9px;
+    background: var(--bg-code);
     border: 1px solid var(--border-subtle);
-    border-radius: 4px;
-    font-family: var(--font-mono);
+    border-radius: 6px;
+    font-family: var(--font-editor, var(--font-mono));
     font-size: 11px;
-    line-height: 1.4;
+    line-height: 1.45;
     color: var(--text-secondary);
     max-height: 76px;
     overflow: hidden;
@@ -528,7 +529,7 @@
 
   .mini-btn.primary {
     background: var(--accent-soft);
-    border-color: rgba(56, 189, 248, 0.4);
+    border-color: var(--accent-border);
     color: var(--accent);
     font-weight: 600;
   }
@@ -541,23 +542,23 @@
   .editor-form {
     flex: 1;
     overflow-y: auto;
-    padding: 10px;
+    padding: 12px;
     display: flex;
     flex-direction: column;
-    gap: 9px;
+    gap: 10px;
   }
 
   .form-title {
     font-size: 13px;
     font-weight: 650;
-    color: var(--text-primary);
+    color: var(--text-heading);
   }
 
   .form-error {
-    padding: 6px 8px;
-    border-radius: 4px;
-    background: rgba(248, 113, 113, 0.14);
-    border: 1px solid rgba(248, 113, 113, 0.4);
+    padding: 7px 9px;
+    border-radius: 6px;
+    background: var(--danger-soft);
+    border: 1px solid var(--danger);
     color: var(--danger);
     font-size: 11.5px;
   }
@@ -580,13 +581,12 @@
   .field select,
   .field textarea {
     width: 100%;
-    background: var(--bg-app);
+    background: var(--bg-input);
     border: 1px solid var(--border-strong);
-    border-radius: 4px;
-    padding: 5px 7px;
+    border-radius: 6px;
+    padding: 6px 8px;
     font-size: 12px;
     color: var(--text-primary);
-    outline: none;
   }
 
   .field textarea {
@@ -623,7 +623,7 @@
   .btn.primary {
     background: var(--accent);
     border-color: var(--accent);
-    color: #082f49;
+    color: var(--text-on-accent);
     font-weight: 600;
   }
 </style>

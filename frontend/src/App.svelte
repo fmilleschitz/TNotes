@@ -1,8 +1,10 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
   import * as api from './lib/api';
+  import { FONT_PRESETS, THEME_PRESETS } from './lib/appearance';
   import type { CodeNote, CommandItem, FileNode, Snippet } from './lib/types';
   import { WorkspaceStore } from './stores/workspace.svelte';
+  import Icon from './components/Icon.svelte';
   import Sidebar from './components/Sidebar.svelte';
   import NotesPanel from './components/NotesPanel.svelte';
   import SnippetsPanel from './components/SnippetsPanel.svelte';
@@ -17,7 +19,7 @@
   import DiffViewer from './git/DiffViewer.svelte';
 
   const store = new WorkspaceStore();
-  const RAIL_WIDTH = 44;
+  const RAIL_WIDTH = 48;
 
   let editorPane: EditorPane | undefined = $state();
   let previewPane: PreviewPane | undefined = $state();
@@ -99,6 +101,13 @@
       category: 'Export',
       label: 'Export Active Document as PDF (Headless Edge)...',
       run: () => store.openExportModal('pdf'),
+    },
+    {
+      id: 'appearance.customize',
+      category: 'Appearance',
+      label: 'Customize Color Scheme & Writing Font...',
+      shortcut: 'Ctrl+,',
+      run: () => store.openSettingsModal('appearance'),
     },
     {
       id: 'license.manage',
@@ -230,6 +239,26 @@
           });
         }
       }
+    }
+
+    // Quick keyboard switching for all curated themes and writing fonts.
+    for (const theme of THEME_PRESETS) {
+      base.push({
+        id: `theme.${theme.id}`,
+        category: 'Theme',
+        label: `Color Scheme: ${theme.name}`,
+        shortcut: theme.kind === 'light' ? 'Light' : 'Dark',
+        run: () => store.updateAppearance({ themeId: theme.id }),
+      });
+    }
+    for (const font of FONT_PRESETS) {
+      base.push({
+        id: `font.${font.id}`,
+        category: 'Font',
+        label: `Editor Font: ${font.name}`,
+        shortcut: font.category,
+        run: () => store.updateAppearance({ editorFont: font.id }),
+      });
     }
 
     return base;
@@ -392,6 +421,19 @@
     } else if (e.key === '\\') {
       e.preventDefault();
       store.showPreview = !store.showPreview;
+    } else if (e.key === ',') {
+      e.preventDefault();
+      store.openSettingsModal('appearance');
+    } else if (e.key === '=' || e.key === '+') {
+      e.preventDefault();
+      store.adjustEditorFontSize(1);
+    } else if (e.key === '-') {
+      e.preventDefault();
+      store.adjustEditorFontSize(-1);
+    } else if (e.key === '0') {
+      e.preventDefault();
+      void store.updateAppearance({ editorFontSize: 14 });
+      store.notify('Editor font size: 14px', 1400);
     } else if (key === 'w') {
       if (store.activeTabPath) {
         e.preventDefault();
@@ -441,10 +483,10 @@
           class="rail-btn"
           class:active={store.showSidebar && store.sidebarView === 'files'}
           title="Workspace Files (Ctrl+Shift+E)"
+          aria-label="Workspace Files"
           onclick={() => store.selectSidebarView('files')}
         >
-          <span class="rail-glyph">📁</span>
-          <span class="rail-label">Files</span>
+          <Icon name="folder" size={18} />
         </button>
 
         <button
@@ -452,10 +494,10 @@
           class="rail-btn"
           class:active={store.showSidebar && store.sidebarView === 'git'}
           title="Git, Diff, Reviews & Team Workspace (Ctrl+Shift+G)"
+          aria-label="Git and Reviews"
           onclick={() => store.selectSidebarView('git')}
         >
-          <span class="rail-glyph">⎇</span>
-          <span class="rail-label">Git</span>
+          <Icon name="git-branch" size={18} />
           {#if store.gitChangeCount > 0}
             <span class="rail-badge">{store.gitChangeCount > 99 ? '99' : store.gitChangeCount}</span>
           {/if}
@@ -466,10 +508,10 @@
           class="rail-btn"
           class:active={store.showSidebar && store.sidebarView === 'notes'}
           title="Code Notes — SQLite FTS5 (Ctrl+Shift+N)"
+          aria-label="Code Notes"
           onclick={() => store.selectSidebarView('notes')}
         >
-          <span class="rail-glyph">📝</span>
-          <span class="rail-label">Notes</span>
+          <Icon name="notes" size={18} />
         </button>
 
         <button
@@ -477,10 +519,10 @@
           class="rail-btn"
           class:active={store.showSidebar && store.sidebarView === 'snippets'}
           title="Snippets — YAML/MD Tab-Stops (Ctrl+Shift+K)"
+          aria-label="Snippets"
           onclick={() => store.selectSidebarView('snippets')}
         >
-          <span class="rail-glyph">⚡</span>
-          <span class="rail-label">Snip</span>
+          <Icon name="snippets" size={18} />
         </button>
       </div>
 
@@ -490,20 +532,30 @@
           class="rail-btn"
           disabled={!store.activeTab}
           title="Export HTML / PDF (Ctrl+E)"
+          aria-label="Export Document"
           onclick={() => store.openExportModal('html')}
         >
-          <span class="rail-glyph">⇪</span>
-          <span class="rail-label">Export</span>
+          <Icon name="export" size={18} />
         </button>
 
         <button
           type="button"
           class="rail-btn"
-          title="Enterprise License & Auto-Updater"
+          title="Color Scheme & Writing Fonts (Ctrl+,)"
+          aria-label="Appearance and Fonts"
+          onclick={() => store.openSettingsModal('appearance')}
+        >
+          <Icon name="palette" size={18} />
+        </button>
+
+        <button
+          type="button"
+          class="rail-btn"
+          title="Settings, License & Updates"
+          aria-label="Settings"
           onclick={() => store.openSettingsModal('license')}
         >
-          <span class="rail-glyph">⚙</span>
-          <span class="rail-label">Lic/Upd</span>
+          <Icon name="settings" size={18} />
         </button>
       </div>
     </nav>
@@ -611,6 +663,7 @@
       {#if store.activeDiff}
         <DiffViewer
           diff={store.activeDiff}
+          isDarkTheme={store.isDarkTheme}
           onSwitchMode={(staged) => store.activeDiff && void store.openDiff(store.activeDiff.path, staged)}
           onStageToggle={() => {
             if (!store.activeDiff) return;
@@ -671,6 +724,7 @@
                 snippets={store.snippets}
                 reviewComments={store.activeFileReviewComments}
                 formatting={store.teamConfig?.formatting}
+                isDarkTheme={store.isDarkTheme}
                 onChange={(val) => store.updateActiveContent(val)}
                 onCursorChange={(m) => (store.cursor = m)}
                 onSave={() => void store.saveTab()}
@@ -719,21 +773,24 @@
                     void store.createFile(`doc-${suffix}.md`);
                   }}
                 >
-                  New Markdown Document
+                  <Icon name="file-plus" size={14} />
+                  <span>New Markdown Document</span>
                 </button>
                 <button
                   type="button"
                   class="action-btn"
                   onclick={() => void handleOpenWorkspace()}
                 >
-                  Open Workspace Folder
+                  <Icon name="folder-open" size={14} />
+                  <span>Open Workspace</span>
                 </button>
                 <button
                   type="button"
                   class="action-btn"
-                  onclick={() => store.selectSidebarView('git')}
+                  onclick={() => store.openSettingsModal('appearance')}
                 >
-                  Git &amp; Reviews (Ctrl+Shift+G)
+                  <Icon name="palette" size={14} />
+                  <span>Theme &amp; Fonts</span>
                 </button>
               </div>
 
@@ -758,9 +815,9 @@
               <div class="shortcuts-grid">
                 <div><kbd>Ctrl+P</kbd> Quick open file</div>
                 <div><kbd>Ctrl+Shift+P</kbd> Command palette</div>
+                <div><kbd>Ctrl+,</kbd> Color scheme &amp; font</div>
                 <div><kbd>Ctrl+Shift+G</kbd> Git, Diff &amp; Reviews</div>
                 <div><kbd>Ctrl+Shift+N</kbd> Code notes (FTS5)</div>
-                <div><kbd>Ctrl+Shift+K</kbd> Snippets (YAML/MD)</div>
                 <div><kbd>Ctrl+E</kbd> Export HTML / PDF</div>
               </div>
             </div>
@@ -776,6 +833,7 @@
     activePR={store.activePR}
     activeFileCommentCount={store.activeFileReviewComments.length}
     licenseStatus={store.licenseStatus}
+    appearance={store.appearance}
     appVersion={store.appVersion.version}
     activeTab={store.activeTab}
     cursor={store.cursor}
@@ -819,8 +877,11 @@
   <SettingsModal
     open={store.settingsModalOpen}
     initialTab={store.settingsInitialTab}
+    appearance={store.appearance}
     licenseStatus={store.licenseStatus}
     appVersion={store.appVersion}
+    onUpdateAppearance={(patch) => store.updateAppearance(patch)}
+    onResetAppearance={() => store.resetAppearance()}
     onImportLicenseFile={() => store.importLicenseFile()}
     onInstallLicenseText={(raw) => store.installLicenseText(raw)}
     onRemoveLicense={() => store.removeLicense()}
@@ -865,14 +926,15 @@
   }
 
   .activity-rail {
-    width: 44px;
+    width: 48px;
     flex-shrink: 0;
-    background: #0d1017;
+    background: var(--bg-rail);
     border-right: 1px solid var(--border-subtle);
     display: flex;
     flex-direction: column;
     justify-content: space-between;
-    padding: 6px 4px;
+    align-items: center;
+    padding: 10px 0;
     user-select: none;
   }
 
@@ -880,22 +942,24 @@
   .rail-bottom {
     display: flex;
     flex-direction: column;
-    gap: 4px;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
   }
 
   .rail-btn {
     position: relative;
+    width: 34px;
+    height: 34px;
     background: transparent;
     border: 1px solid transparent;
-    border-radius: 6px;
-    padding: 6px 2px;
-    display: flex;
-    flex-direction: column;
+    border-radius: 9px;
+    display: inline-flex;
     align-items: center;
-    gap: 2px;
+    justify-content: center;
     cursor: pointer;
     color: var(--text-muted);
-    transition: background 100ms ease, color 100ms ease;
+    transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
   }
 
   .rail-btn:hover:not(:disabled) {
@@ -904,43 +968,44 @@
   }
 
   .rail-btn.active {
-    background: var(--bg-active);
+    background: var(--accent-soft);
     color: var(--accent);
-    border-color: rgba(56, 189, 248, 0.28);
+    border-color: var(--accent-border);
+  }
+
+  .rail-btn.active::before {
+    content: '';
+    position: absolute;
+    left: -7px;
+    top: 7px;
+    bottom: 7px;
+    width: 3px;
+    border-radius: 0 3px 3px 0;
+    background: var(--accent);
   }
 
   .rail-btn:disabled {
-    opacity: 0.35;
+    opacity: 0.32;
     cursor: not-allowed;
-  }
-
-  .rail-glyph {
-    font-size: 14px;
-    line-height: 1;
-  }
-
-  .rail-label {
-    font-size: 9px;
-    font-weight: 600;
-    letter-spacing: 0.02em;
   }
 
   .rail-badge {
     position: absolute;
-    top: 2px;
-    right: 2px;
-    min-width: 15px;
-    height: 15px;
-    padding: 0 3px;
+    top: -2px;
+    right: -2px;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
     border-radius: 999px;
     background: var(--accent);
-    color: #082f49;
-    font-size: 9px;
-    font-weight: 800;
+    color: var(--text-on-accent);
+    font-size: 9.5px;
+    font-weight: 750;
     display: inline-flex;
     align-items: center;
     justify-content: center;
     line-height: 1;
+    box-shadow: 0 0 0 2px var(--bg-rail);
   }
 
   .sidebar-col {
@@ -955,6 +1020,7 @@
     flex-direction: column;
     min-width: 0;
     min-height: 0;
+    background: var(--bg-editor);
   }
 
   .split-area {
@@ -977,11 +1043,19 @@
   }
 
   .v-resizer {
-    width: 4px;
+    width: 1px;
     background: var(--border-subtle);
     cursor: col-resize;
     flex-shrink: 0;
+    position: relative;
     transition: background 120ms ease;
+    z-index: 4;
+  }
+
+  .v-resizer::after {
+    content: '';
+    position: absolute;
+    inset: 0 -3px;
   }
 
   .v-resizer:hover {
@@ -992,10 +1066,10 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 7px 14px;
-    background: rgba(251, 146, 60, 0.12);
-    border-bottom: 1px solid rgba(251, 146, 60, 0.35);
-    color: #fed7aa;
+    padding: 8px 16px;
+    background: var(--warning-soft);
+    border-bottom: 1px solid var(--warning);
+    color: var(--text-primary);
     font-size: 12px;
     gap: 12px;
   }
@@ -1008,9 +1082,10 @@
   .banner-btn {
     background: var(--bg-elevated);
     border: 1px solid var(--border-strong);
-    border-radius: 5px;
-    padding: 3px 9px;
+    border-radius: 6px;
+    padding: 4px 10px;
     font-size: 11.5px;
+    font-weight: 550;
     cursor: pointer;
   }
 
@@ -1024,48 +1099,55 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    padding: 32px;
+    padding: 36px;
     overflow-y: auto;
+    background: var(--bg-editor);
   }
 
   .welcome-card {
-    max-width: 620px;
+    max-width: 640px;
     width: 100%;
-    padding: 34px 36px;
-    border-radius: 14px;
+    padding: 36px 40px;
+    border-radius: 16px;
     background: var(--bg-panel);
     border: 1px solid var(--border-subtle);
+    box-shadow: var(--shadow-card);
   }
 
   .brand-badge {
     display: inline-block;
     font-family: var(--font-mono);
     font-size: 11px;
+    font-weight: 600;
     color: var(--accent);
     background: var(--accent-soft);
-    padding: 3px 9px;
+    padding: 4px 10px;
     border-radius: 999px;
-    margin-bottom: 14px;
+    margin-bottom: 16px;
   }
 
   .welcome-card h1 {
     margin: 0 0 10px 0;
     font-size: 24px;
     font-weight: 700;
-    letter-spacing: -0.02em;
-    color: #f8fafc;
+    letter-spacing: -0.025em;
+    color: var(--text-heading);
+    line-height: 1.25;
   }
 
   .lead {
-    margin: 0 0 22px 0;
+    margin: 0 0 24px 0;
     color: var(--text-secondary);
-    line-height: 1.6;
+    line-height: 1.65;
     font-size: 13.5px;
   }
 
   .lead code {
     font-family: var(--font-mono);
     color: var(--accent);
+    background: var(--accent-soft);
+    padding: 1px 5px;
+    border-radius: 4px;
     font-size: 12px;
   }
 
@@ -1073,47 +1155,52 @@
     display: flex;
     flex-wrap: wrap;
     gap: 8px;
-    margin-bottom: 24px;
+    margin-bottom: 26px;
   }
 
   .action-btn {
     background: var(--bg-elevated);
     border: 1px solid var(--border-strong);
-    border-radius: 7px;
+    border-radius: 8px;
     padding: 8px 14px;
     font-size: 12.5px;
-    font-weight: 500;
+    font-weight: 550;
+    color: var(--text-primary);
     cursor: pointer;
-    transition: border-color 120ms ease, background 120ms ease;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    transition: border-color 120ms ease, background 120ms ease, transform 120ms ease;
   }
 
   .action-btn:hover {
     border-color: var(--accent);
-    background: #22293a;
+    background: var(--bg-hover);
   }
 
   .action-btn.primary {
     background: var(--accent);
     border-color: var(--accent);
-    color: #082f49;
+    color: var(--text-on-accent);
     font-weight: 600;
   }
 
   .action-btn.primary:hover {
-    background: #7dd3fc;
+    background: var(--accent-hover);
+    border-color: var(--accent-hover);
   }
 
   .quick-docs {
-    margin-bottom: 22px;
+    margin-bottom: 24px;
   }
 
   .section-title {
-    font-size: 11px;
+    font-size: 10.5px;
     text-transform: uppercase;
     letter-spacing: 0.08em;
     color: var(--text-muted);
-    margin-bottom: 8px;
-    font-weight: 600;
+    margin-bottom: 10px;
+    font-weight: 650;
   }
 
   .doc-list {
@@ -1126,22 +1213,24 @@
     display: flex;
     flex-direction: column;
     align-items: flex-start;
-    gap: 2px;
-    padding: 8px 10px;
-    background: var(--bg-app);
+    gap: 3px;
+    padding: 9px 12px;
+    background: var(--bg-editor);
     border: 1px solid var(--border-subtle);
-    border-radius: 7px;
+    border-radius: 9px;
     cursor: pointer;
     text-align: left;
+    transition: border-color 120ms ease, background 120ms ease;
   }
 
   .doc-chip:hover {
     border-color: var(--accent);
+    background: var(--accent-soft);
   }
 
   .doc-name {
     font-weight: 600;
-    color: var(--text-primary);
+    color: var(--text-heading);
     font-size: 12.5px;
   }
 
@@ -1154,8 +1243,8 @@
   .shortcuts-grid {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 8px 16px;
-    padding-top: 16px;
+    gap: 9px 16px;
+    padding-top: 18px;
     border-top: 1px solid var(--border-subtle);
     color: var(--text-muted);
     font-size: 12px;
@@ -1163,12 +1252,12 @@
 
   .shortcuts-grid kbd {
     font-family: var(--font-mono);
-    font-size: 11px;
-    padding: 1px 6px;
+    font-size: 10.5px;
+    padding: 2px 6px;
     margin-right: 6px;
-    border-radius: 4px;
-    background: var(--bg-app);
-    border: 1px solid var(--border-strong);
+    border-radius: 5px;
+    background: var(--bg-input);
+    border: 1px solid var(--border-subtle);
     color: var(--text-secondary);
   }
 </style>

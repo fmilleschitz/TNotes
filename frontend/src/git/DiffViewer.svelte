@@ -5,23 +5,24 @@
   import { syntaxHighlighting } from '@codemirror/language';
   import { MergeView } from '@codemirror/merge';
   import {
+    buildEditorTheme,
     languageCompartment,
     languageExtensionForFile,
     loadLanguageForFile,
-    tnotesEditorTheme,
     tnotesHighlightStyle,
   } from '../editor/cmSetup';
   import type { GitFileDiff } from '../lib/types';
 
   interface Props {
     diff: GitFileDiff;
+    isDarkTheme?: boolean;
     onSwitchMode: (staged: boolean) => void;
     onStageToggle: () => void;
     onOpenInEditor: () => void;
     onClose: () => void;
   }
 
-  let { diff, onSwitchMode, onStageToggle, onOpenInEditor, onClose }: Props = $props();
+  let { diff, isDarkTheme = true, onSwitchMode, onStageToggle, onOpenInEditor, onClose }: Props = $props();
 
   let hostEl: HTMLDivElement | undefined = $state();
   let mergeView: MergeView | null = null;
@@ -49,6 +50,7 @@
   $effect(() => {
     const current = diff;
     const container = hostEl;
+    const dark = isDarkTheme;
 
     if (mergeView) {
       mergeView.destroy();
@@ -64,7 +66,7 @@
       EditorView.lineWrapping,
       languageCompartment.of(langExt),
       syntaxHighlighting(tnotesHighlightStyle),
-      tnotesEditorTheme,
+      buildEditorTheme(dark),
       mergeTheme,
     ];
 
@@ -289,12 +291,12 @@
   }
 
   .pane-label.orig {
-    color: #fca5a5;
+    color: var(--danger);
     border-right: 1px solid var(--border-subtle);
   }
 
   .pane-label.mod {
-    color: #6ee7b7;
+    color: var(--success);
   }
 
   .binary-notice {

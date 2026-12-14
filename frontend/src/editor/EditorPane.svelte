@@ -9,6 +9,7 @@
     languageCompartment,
     loadLanguageForFile,
     reconfigureFormattingEffects,
+    reconfigureThemeEffect,
     scrollToFractionalLine,
   } from './cmSetup';
   import type { CursorMetrics, FormattingRules, ReviewComment, Snippet } from '../lib/types';
@@ -23,6 +24,7 @@
     snippets: Snippet[];
     reviewComments: ReviewComment[];
     formatting?: FormattingRules;
+    isDarkTheme?: boolean;
     onChange: (value: string) => void;
     onCursorChange: (metrics: CursorMetrics) => void;
     onSave: () => void;
@@ -37,6 +39,7 @@
     snippets,
     reviewComments,
     formatting,
+    isDarkTheme = true,
     onChange,
     onCursorChange,
     onSave,
@@ -105,6 +108,7 @@
       onSave: () => onSave(),
       getSnippets: () => snippets,
       formatting,
+      isDarkTheme,
     });
   }
 
@@ -146,8 +150,10 @@
       if (!nextState || nextState.doc.toString() !== targetContent) {
         nextState = makeState(targetContent, targetPath);
       } else {
-        // Ensure restored state picks up latest team formatting rules.
-        nextState = nextState.update({ effects: reconfigureFormattingEffects(formatting) }).state;
+        // Ensure restored state picks up latest team formatting rules and color theme.
+        nextState = nextState.update({
+          effects: [...reconfigureFormattingEffects(formatting), reconfigureThemeEffect(isDarkTheme)],
+        }).state;
       }
 
       currentKey = targetKey;
@@ -188,6 +194,20 @@
     for (const [k, st] of stateCache.entries()) {
       if (k !== currentKey) {
         stateCache.set(k, st.update({ effects }).state);
+      }
+    }
+  });
+
+  // Live-switch CodeMirror dark/light base theme without recreating state or losing undo history.
+  $effect(() => {
+    const dark = isDarkTheme;
+    const fx = reconfigureThemeEffect(dark);
+    if (view) {
+      view.dispatch({ effects: fx });
+    }
+    for (const [k, st] of stateCache.entries()) {
+      if (k !== currentKey) {
+        stateCache.set(k, st.update({ effects: fx }).state);
       }
     }
   });
