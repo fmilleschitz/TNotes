@@ -36,6 +36,10 @@ import type {
   UpdateDownloadResult,
 } from '../lib/types';
 
+function errMsg(err: unknown): string {
+  return errMsg(err);
+}
+
 export class WorkspaceStore {
   workspaceRoot = $state('');
   workspaceName = $state('');
@@ -126,6 +130,7 @@ export class WorkspaceStore {
   private gitFullInFlight: Promise<void> | null = null;
   private gitFullQueued = false;
   private lastSyncedDirty = false;
+  private notesLoaded = false;
 
   activeTab = $derived.by(() => {
     if (!this.activeTabPath) return null;
@@ -158,16 +163,15 @@ export class WorkspaceStore {
       const ws = await api.getWorkspace();
       this.applyWorkspace(ws.root, ws.name, ws.files);
     } catch (err) {
-      this.notify(`Failed to load workspace: ${err instanceof Error ? err.message : String(err)}`);
+      this.notify(`Failed to load workspace: ${errMsg(err)}`);
     }
 
+    // Load only startup-critical state; Notes (SQLite FTS5), PDF browser probing, and full Git
+    // branches/commits/remotes load lazily when those panels/modals are opened.
     await Promise.all([
       this.refreshSnippets(),
-      this.searchCodeNotes('', '', 'all'),
-      this.refreshCodeNoteTags(),
-      this.detectPDFBrowser(),
       this.refreshTeamConfig(),
-      this.refreshGit(),
+      this.refreshGitSummaryOnly(),
       this.refreshLicenseAndVersion(),
       this.refreshAppearance(),
       api
@@ -236,6 +240,9 @@ export class WorkspaceStore {
       if (view === 'git') {
         void this.refreshGit();
         void this.refreshTeamConfig();
+      } else if (view === 'notes' && !this.notesLoaded) {
+        this.notesLoaded = true;
+        void Promise.all([this.searchCodeNotes('', '', 'all'), this.refreshCodeNoteTags()]);
       }
     }
   }
@@ -262,14 +269,14 @@ export class WorkspaceStore {
         await Promise.all([
           this.refreshSnippets(),
           this.refreshTeamConfig(),
-          this.refreshGit(),
+          this.sidebarView === 'git' ? this.refreshGit() : this.refreshGitSummaryOnly(),
         ]);
         this.notify(`Opened workspace: ${ws.name}`);
         return true;
       }
       return false;
     } catch (err) {
-      this.notify(`Open workspace failed: ${err instanceof Error ? err.message : String(err)}`);
+      this.notify(`Open workspace failed: ${errMsg(err)}`);
       return false;
     }
   }
@@ -317,7 +324,7 @@ export class WorkspaceStore {
       this.tabRevisions = { ...this.tabRevisions, [file.path]: (this.tabRevisions[file.path] ?? 0) + 1 };
       this.activeTabPath = file.path;
     } catch (err) {
-      this.notify(`Cannot open ${path}: ${err instanceof Error ? err.message : String(err)}`);
+      this.notify(`Cannot open ${path}: ${errMsg(err)}`);
     }
   }
 
@@ -355,7 +362,7 @@ export class WorkspaceStore {
       this.notify(`Saved ${tab.name}`, 1800);
       void this.refreshGitSummaryOnly();
     } catch (err) {
-      this.notify(`Save failed: ${err instanceof Error ? err.message : String(err)}`);
+      this.notify(`Save failed: ${errMsg(err)}`);
     }
   }
 
@@ -399,7 +406,7 @@ export class WorkspaceStore {
       this.syncDirtyFlag();
       this.notify(`Reloaded ${tab.name}`, 1800);
     } catch (err) {
-      this.notify(`Reload failed: ${err instanceof Error ? err.message : String(err)}`);
+      this.notify(`Reload failed: ${errMsg(err)}`);
     }
   }
 
@@ -426,7 +433,7 @@ export class WorkspaceStore {
       void this.refreshGitSummaryOnly();
       this.notify(`Created ${created.path}`, 2000);
     } catch (err) {
-      this.notify(`Create file failed: ${err instanceof Error ? err.message : String(err)}`);
+      this.notify(`Create file failed: ${errMsg(err)}`);
     }
   }
 
@@ -439,7 +446,7 @@ export class WorkspaceStore {
       this.expandedDirs = nextExpanded;
       this.notify(`Created folder ${created.path}`, 2000);
     } catch (err) {
-      this.notify(`Create folder failed: ${err instanceof Error ? err.message : String(err)}`);
+      this.notify(`Create folder failed: ${errMsg(err)}`);
     }
   }
 
@@ -488,7 +495,7 @@ export class WorkspaceStore {
       this.notify(`Renamed ${trimmedOld} → ${trimmedNew}`, 2200);
       return true;
     } catch (err) {
-      this.notify(`Rename failed: ${err instanceof Error ? err.message : String(err)}`, 4000);
+      this.notify(`Rename failed: ${errMsg(err)}`, 4000);
       return false;
     }
   }
@@ -511,7 +518,7 @@ export class WorkspaceStore {
       this.notify(`Deleted ${path}`, 2000);
       return true;
     } catch (err) {
-      this.notify(`Delete failed: ${err instanceof Error ? err.message : String(err)}`);
+      this.notify(`Delete failed: ${errMsg(err)}`);
       return false;
     }
   }
@@ -528,21 +535,17 @@ export class WorkspaceStore {
 
   async saveSnippet(snippet: Snippet): Promise<void> {
     const saved = await api.saveSnippet(snippet);
-    await this.refreshSnippets();
-    await this.refreshTree();
-    await this.refreshTeamConfig();
+    await Promise.all([this.refreshSnippets(), this.refreshTree(), this.refreshTeamConfig()]);
     this.notify(`Saved snippet ${saved.trigger} (${saved.format?.toUpperCase() || 'YAML'})`);
   }
 
   async deleteSnippet(id: string): Promise<void> {
     try {
       await api.deleteSnippet(id);
-      await this.refreshSnippets();
-      await this.refreshTree();
-      await this.refreshTeamConfig();
+      await Promise.all([this.refreshSnippets(), this.refreshTree(), this.refreshTeamConfig()]);
       this.notify('Deleted snippet');
     } catch (err) {
-      this.notify(`Delete snippet failed: ${err instanceof Error ? err.message : String(err)}`);
+      this.notify(`Delete snippet failed: ${errMsg(err)}`);
     }
   }
 
@@ -550,9 +553,10 @@ export class WorkspaceStore {
 
   async searchCodeNotes(query: string, tag: string, language: string): Promise<void> {
     try {
+      this.notesLoaded = true;
       this.codeNotes = await api.searchCodeNotes(query, tag, language);
     } catch (err) {
-      this.notify(`Search notes failed: ${err instanceof Error ? err.message : String(err)}`);
+      this.notify(`Search notes failed: ${errMsg(err)}`);
     }
   }
 
@@ -576,7 +580,7 @@ export class WorkspaceStore {
       await this.refreshCodeNoteTags();
       this.notify('Deleted code note');
     } catch (err) {
-      this.notify(`Delete note failed: ${err instanceof Error ? err.message : String(err)}`);
+      this.notify(`Delete note failed: ${errMsg(err)}`);
     }
   }
 
@@ -587,7 +591,7 @@ export class WorkspaceStore {
         .map((n) => (n.id === updated.id ? updated : n))
         .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt - a.updatedAt);
     } catch (err) {
-      this.notify(`Pin toggle failed: ${err instanceof Error ? err.message : String(err)}`);
+      this.notify(`Pin toggle failed: ${errMsg(err)}`);
     }
   }
 
@@ -605,6 +609,9 @@ export class WorkspaceStore {
     if (!this.activeTab) {
       this.notify('Open a document before exporting.');
       return;
+    }
+    if (!this.pdfBrowser) {
+      void this.detectPDFBrowser().catch(() => {});
     }
     this.exportInitialFormat = format;
     this.exportModalOpen = true;
@@ -692,7 +699,7 @@ export class WorkspaceStore {
     try {
       this.activeDiff = await api.gitFileDiff(path, staged);
     } catch (err) {
-      this.notify(`Diff failed: ${err instanceof Error ? err.message : String(err)}`);
+      this.notify(`Diff failed: ${errMsg(err)}`);
     }
   }
 
@@ -708,7 +715,7 @@ export class WorkspaceStore {
         await this.openDiff(path, true);
       }
     } catch (err) {
-      this.notify(`Stage failed: ${err instanceof Error ? err.message : String(err)}`);
+      this.notify(`Stage failed: ${errMsg(err)}`);
     }
   }
 
@@ -718,7 +725,7 @@ export class WorkspaceStore {
       await this.refreshGitSummaryOnly();
       this.notify('Staged all changes', 1800);
     } catch (err) {
-      this.notify(`Stage all failed: ${err instanceof Error ? err.message : String(err)}`);
+      this.notify(`Stage all failed: ${errMsg(err)}`);
     }
   }
 
@@ -730,7 +737,7 @@ export class WorkspaceStore {
         await this.openDiff(path, false);
       }
     } catch (err) {
-      this.notify(`Unstage failed: ${err instanceof Error ? err.message : String(err)}`);
+      this.notify(`Unstage failed: ${errMsg(err)}`);
     }
   }
 
@@ -740,7 +747,7 @@ export class WorkspaceStore {
       await this.refreshGitSummaryOnly();
       this.notify('Unstaged all changes', 1800);
     } catch (err) {
-      this.notify(`Unstage all failed: ${err instanceof Error ? err.message : String(err)}`);
+      this.notify(`Unstage all failed: ${errMsg(err)}`);
     }
   }
 
@@ -758,83 +765,83 @@ export class WorkspaceStore {
       }
       this.notify(`Reverted ${path}`, 2000);
     } catch (err) {
-      this.notify(`Discard failed: ${err instanceof Error ? err.message : String(err)}`);
+      this.notify(`Discard failed: ${errMsg(err)}`);
+    }
+  }
+
+  private async withGitBusy<T>(fn: () => Promise<T>): Promise<T> {
+    this.gitBusy = true;
+    try {
+      return await fn();
+    } finally {
+      this.gitBusy = false;
     }
   }
 
   async commitStaged(message: string): Promise<boolean> {
-    this.gitBusy = true;
-    try {
-      const c = await api.gitCommit(message);
-      await this.refreshGit();
-      this.notify(`Committed ${c.shortHash}: ${c.subject}`, 3000);
-      return true;
-    } catch (err) {
-      this.notify(`Commit failed: ${err instanceof Error ? err.message : String(err)}`, 4000);
-      return false;
-    } finally {
-      this.gitBusy = false;
-    }
+    return this.withGitBusy(async () => {
+      try {
+        const c = await api.gitCommit(message);
+        await this.refreshGit();
+        this.notify(`Committed ${c.shortHash}: ${c.subject}`, 3000);
+        return true;
+      } catch (err) {
+        this.notify(`Commit failed: ${errMsg(err)}`, 4000);
+        return false;
+      }
+    });
   }
 
   async createBranch(name: string, checkout = true): Promise<boolean> {
-    this.gitBusy = true;
-    try {
-      await api.gitCreateBranch(name, checkout);
-      await this.refreshGit();
-      this.notify(`Created branch ${name}`, 2400);
-      return true;
-    } catch (err) {
-      this.notify(`Branch create failed: ${err instanceof Error ? err.message : String(err)}`, 4000);
-      return false;
-    } finally {
-      this.gitBusy = false;
-    }
+    return this.withGitBusy(async () => {
+      try {
+        await api.gitCreateBranch(name, checkout);
+        await this.refreshGit();
+        this.notify(`Created branch ${name}`, 2400);
+        return true;
+      } catch (err) {
+        this.notify(`Branch create failed: ${errMsg(err)}`, 4000);
+        return false;
+      }
+    });
   }
 
   async checkoutBranch(name: string): Promise<void> {
-    this.gitBusy = true;
-    try {
-      await api.gitCheckoutBranch(name);
-      await Promise.all([this.refreshGit(), this.refreshTree(), this.refreshTeamConfig(), this.refreshSnippets()]);
-      for (const tab of this.tabs) {
-        if (!tab.dirty) {
-          await this.reloadTabFromDisk(tab.path);
-        }
+    await this.withGitBusy(async () => {
+      try {
+        await api.gitCheckoutBranch(name);
+        await Promise.all([this.refreshGit(), this.refreshTree(), this.refreshTeamConfig(), this.refreshSnippets()]);
+        await Promise.all(this.tabs.filter((t) => !t.dirty).map((t) => this.reloadTabFromDisk(t.path)));
+        this.notify(`Switched to branch ${name}`, 2400);
+      } catch (err) {
+        this.notify(`Checkout failed: ${errMsg(err)}`, 4000);
       }
-      this.notify(`Switched to branch ${name}`, 2400);
-    } catch (err) {
-      this.notify(`Checkout failed: ${err instanceof Error ? err.message : String(err)}`, 4000);
-    } finally {
-      this.gitBusy = false;
-    }
+    });
   }
 
   async gitPull(): Promise<void> {
-    this.gitBusy = true;
-    try {
-      const out = await api.gitPull();
-      await Promise.all([this.refreshGit(), this.refreshTree(), this.refreshTeamConfig(), this.refreshSnippets()]);
-      this.notify(out.split('\n')[0] || 'Pull completed', 3200);
-    } catch (err) {
-      this.notify(`Pull failed: ${err instanceof Error ? err.message : String(err)}`, 4500);
-    } finally {
-      this.gitBusy = false;
-    }
+    await this.withGitBusy(async () => {
+      try {
+        const out = await api.gitPull();
+        await Promise.all([this.refreshGit(), this.refreshTree(), this.refreshTeamConfig(), this.refreshSnippets()]);
+        this.notify(out.split('\n')[0] || 'Pull completed', 3200);
+      } catch (err) {
+        this.notify(`Pull failed: ${errMsg(err)}`, 4500);
+      }
+    });
   }
 
   async gitPush(): Promise<void> {
-    this.gitBusy = true;
-    try {
-      const needsUpstream = !this.gitSummary.upstream;
-      const out = await api.gitPush(needsUpstream);
-      await this.refreshGit();
-      this.notify(out.split('\n')[0] || 'Push completed', 3200);
-    } catch (err) {
-      this.notify(`Push failed: ${err instanceof Error ? err.message : String(err)}`, 4500);
-    } finally {
-      this.gitBusy = false;
-    }
+    await this.withGitBusy(async () => {
+      try {
+        const needsUpstream = !this.gitSummary.upstream;
+        const out = await api.gitPush(needsUpstream);
+        await this.refreshGit();
+        this.notify(out.split('\n')[0] || 'Push completed', 3200);
+      } catch (err) {
+        this.notify(`Push failed: ${errMsg(err)}`, 4500);
+      }
+    });
   }
 
   // --- Team Workspace (.doceditor/) ---
@@ -853,7 +860,7 @@ export class WorkspaceStore {
       await Promise.all([this.refreshTree(), this.refreshSnippets(), this.refreshGitSummaryOnly()]);
       this.notify('Initialized .doceditor/ team workspace', 2600);
     } catch (err) {
-      this.notify(`Init team workspace failed: ${err instanceof Error ? err.message : String(err)}`);
+      this.notify(`Init team workspace failed: ${errMsg(err)}`);
     }
   }
 
@@ -863,7 +870,7 @@ export class WorkspaceStore {
       await this.refreshGit();
       this.notify('Saved .doceditor/config.yaml', 2200);
     } catch (err) {
-      this.notify(`Save team config failed: ${err instanceof Error ? err.message : String(err)}`);
+      this.notify(`Save team config failed: ${errMsg(err)}`);
     }
   }
 
@@ -885,7 +892,7 @@ export class WorkspaceStore {
       }
       this.pullRequests = await api.listPullRequests(state);
     } catch (err) {
-      this.notify(`Load PR/MR failed: ${err instanceof Error ? err.message : String(err)}`, 4500);
+      this.notify(`Load PR/MR failed: ${errMsg(err)}`, 4500);
     } finally {
       this.reviewsLoading = false;
     }
@@ -901,7 +908,7 @@ export class WorkspaceStore {
       this.notify(`Opened #${created.number}: ${created.title}`, 3500);
       return created;
     } catch (err) {
-      this.notify(`Create PR/MR failed: ${err instanceof Error ? err.message : String(err)}`, 4500);
+      this.notify(`Create PR/MR failed: ${errMsg(err)}`, 4500);
       return null;
     } finally {
       this.reviewsLoading = false;
@@ -919,7 +926,7 @@ export class WorkspaceStore {
       this.reviewComments = await api.listReviewComments(pr.number);
       this.notify(`Loaded ${this.reviewComments.length} inline review comment(s) for #${pr.number}`, 2400);
     } catch (err) {
-      this.notify(`Load comments failed: ${err instanceof Error ? err.message : String(err)}`, 4000);
+      this.notify(`Load comments failed: ${errMsg(err)}`, 4000);
     } finally {
       this.reviewsLoading = false;
     }
@@ -932,7 +939,7 @@ export class WorkspaceStore {
       this.notify(`Posted review comment on ${filePath}:${line}`, 2400);
       return true;
     } catch (err) {
-      this.notify(`Post comment failed: ${err instanceof Error ? err.message : String(err)}`, 4500);
+      this.notify(`Post comment failed: ${errMsg(err)}`, 4500);
       return false;
     }
   }
@@ -940,6 +947,9 @@ export class WorkspaceStore {
   openPalette(mode: PaletteMode): void {
     this.paletteMode = mode;
     this.paletteOpen = true;
+    if (mode === 'commands' && this.gitSummary.isRepo && this.gitBranches.length === 0) {
+      void api.gitBranches().then((b) => (this.gitBranches = b)).catch(() => {});
+    }
   }
 
   // --- Milestone 4: Offline License & Auto-Updater ---
@@ -1034,7 +1044,7 @@ export class WorkspaceStore {
     try {
       await api.openExternalURL(url);
     } catch (err) {
-      this.notify(`Cannot open link: ${err instanceof Error ? err.message : String(err)}`);
+      this.notify(`Cannot open link: ${errMsg(err)}`);
     }
   }
 

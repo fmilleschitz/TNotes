@@ -1,8 +1,23 @@
 <script lang="ts">
   import { getFontPreset, getThemePreset, type AppearanceSettings } from '../lib/appearance';
   import type { CursorMetrics, GitRepoSummary, LicenseStatus, OpenTab, PullRequest } from '../lib/types';
-  import { languageLabelForFile } from '../editor/cmSetup';
   import Icon from './Icon.svelte';
+
+  const EXT_LABELS: Record<string, string> = {
+    md: 'Markdown', markdown: 'Markdown', mdown: 'Markdown', mkd: 'Markdown', mdx: 'Markdown',
+    go: 'Go', js: 'JavaScript', jsx: 'JavaScript', mjs: 'JavaScript', cjs: 'JavaScript',
+    ts: 'TypeScript', tsx: 'TypeScript', mts: 'TypeScript', py: 'Python', rs: 'Rust',
+    java: 'Java', c: 'C/C++', h: 'C/C++', cpp: 'C/C++', cc: 'C/C++', cxx: 'C/C++', hpp: 'C/C++',
+    sql: 'SQL', json: 'JSON', jsonc: 'JSON', html: 'HTML', htm: 'HTML', xml: 'HTML', svg: 'HTML',
+    svelte: 'HTML', css: 'CSS', scss: 'CSS', yaml: 'YAML', yml: 'YAML',
+  };
+
+  function languageLabelForFile(filePath: string): string {
+    const dot = filePath.lastIndexOf('.');
+    const ext = dot >= 0 ? filePath.slice(dot + 1).toLowerCase() : '';
+    if (!ext) return 'Markdown';
+    return EXT_LABELS[ext] ?? ext.toUpperCase();
+  }
 
   interface Props {
     workspaceName: string;

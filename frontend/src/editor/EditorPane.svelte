@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy, onMount } from 'svelte';
+  import { onDestroy, onMount, untrack } from 'svelte';
   import { EditorState } from '@codemirror/state';
   import { EditorView } from '@codemirror/view';
   import {
@@ -53,6 +53,8 @@
   let currentKey = '';
   let currentPath = '';
   let lastRevision = -1;
+  let lastAppliedDark: boolean | null = null;
+  let lastAppliedFmtKey = '';
   let suppressScrollUntil = 0;
   let scrollRafId: number | null = null;
 
@@ -119,6 +121,8 @@
     currentKey = key;
     currentPath = filePath;
     lastRevision = revision;
+    lastAppliedDark = isDarkTheme;
+    lastAppliedFmtKey = `${formatting?.tabSize ?? 2}:${formatting?.insertSpaces ?? true}:${formatting?.lineWrapping ?? true}`;
     putCache(key, initialState);
 
     view = new EditorView({
@@ -134,9 +138,10 @@
   $effect(() => {
     const ws = workspaceRoot;
     const targetPath = filePath;
-    const targetContent = content;
     const targetRevision = revision;
     const targetKey = cacheKey(ws, targetPath);
+    // Untrack `content` so typing inside CodeMirror never re-triggers tab/revision reconciliation.
+    const targetContent = untrack(() => content);
 
     if (!view) return;
 
@@ -180,17 +185,13 @@
 
   // Live-apply `.doceditor/config.yaml` formatting rules via Compartments without resetting undo history (BUG-08).
   $effect(() => {
-    const tabSize = formatting?.tabSize;
-    const insertSpaces = formatting?.insertSpaces;
-    const lineWrapping = formatting?.lineWrapping;
-    void tabSize;
-    void insertSpaces;
-    void lineWrapping;
+    const fmtKey = `${formatting?.tabSize ?? 2}:${formatting?.insertSpaces ?? true}:${formatting?.lineWrapping ?? true}`;
+    if (fmtKey === lastAppliedFmtKey) return;
+    lastAppliedFmtKey = fmtKey;
+    if (!view) return;
 
     const effects = reconfigureFormattingEffects(formatting);
-    if (view) {
-      view.dispatch({ effects });
-    }
+    view.dispatch({ effects });
     for (const [k, st] of stateCache.entries()) {
       if (k !== currentKey) {
         stateCache.set(k, st.update({ effects }).state);
@@ -201,10 +202,12 @@
   // Live-switch CodeMirror dark/light base theme without recreating state or losing undo history.
   $effect(() => {
     const dark = isDarkTheme;
+    if (dark === lastAppliedDark) return;
+    lastAppliedDark = dark;
+    if (!view) return;
+
     const fx = reconfigureThemeEffect(dark);
-    if (view) {
-      view.dispatch({ effects: fx });
-    }
+    view.dispatch({ effects: fx });
     for (const [k, st] of stateCache.entries()) {
       if (k !== currentKey) {
         stateCache.set(k, st.update({ effects: fx }).state);

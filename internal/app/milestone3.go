@@ -69,9 +69,7 @@ func mapWorkspacePathToRepo(wsPath, subdirPrefix string) string {
 
 // GitSummary returns Git repository status, branch, ahead/behind counts, remote URL, and changed files.
 func (a *App) GitSummary() (git.RepoSummary, error) {
-	a.mu.RLock()
-	root := a.workspaceRoot
-	a.mu.RUnlock()
+	root := a.workspaceRootPath()
 	if root == "" {
 		return git.RepoSummary{GitAvailable: git.Available(), Files: []git.FileStatus{}}, nil
 	}
@@ -203,7 +201,7 @@ func (a *App) GitFileDiff(relPath string, staged bool) (git.FileDiff, error) {
 		return git.FileDiff{}, err
 	}
 	targetPath := relPath
-	if repoRoot, _, _, isRepo := a.gitRunner.RemoteInfoRaw(a.activeContext(), root); isRepo {
+	if repoRoot, isRepo := a.gitRunner.RepoRoot(a.activeContext(), root); isRepo {
 		if prefix := repoSubdirPrefix(repoRoot, root); prefix != "" && !strings.HasPrefix(filepath.ToSlash(strings.TrimSpace(relPath)), prefix+"/") {
 			// If caller passed a workspace-relative path that exists in workspaceRoot, translate to repo-relative.
 			candidateWS := filepath.Join(root, filepath.FromSlash(relPath))
@@ -222,10 +220,7 @@ func (a *App) GitFileDiff(relPath string, staged bool) (git.FileDiff, error) {
 
 // GetTeamConfig loads `.doceditor/config.yaml` and discovered templates/snippets.
 func (a *App) GetTeamConfig() (workspace.TeamConfig, error) {
-	a.mu.RLock()
-	root := a.workspaceRoot
-	a.mu.RUnlock()
-	return a.loadTeamConfigCached(root)
+	return a.loadTeamConfigCached(a.workspaceRootPath())
 }
 
 // InitTeamWorkspace scaffolds `.doceditor/` (config.yaml, snippets/, templates/team-print.css).
@@ -237,6 +232,7 @@ func (a *App) InitTeamWorkspace(teamName string) (workspace.TeamConfig, error) {
 	cfg, err := workspace.InitTeamWorkspace(root, teamName)
 	if err == nil {
 		a.invalidateTeamConfigCache()
+		a.invalidateTreeCache()
 		if a.snippetMgr != nil {
 			a.snippetMgr.Invalidate()
 		}

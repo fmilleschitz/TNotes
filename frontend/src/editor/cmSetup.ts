@@ -166,16 +166,6 @@ export async function loadLanguageForFile(filePath: string): Promise<Extension |
   return matched.load();
 }
 
-export function languageLabelForFile(filePath: string): string {
-  const lower = filePath.toLowerCase();
-  const ext = lower.includes('.') ? lower.slice(lower.lastIndexOf('.') + 1) : '';
-  if (!ext || ext === 'md' || ext === 'markdown' || ext === 'mdx') return 'Markdown';
-  const matched = codeLanguageDescriptions.find(
-    (desc) => desc.extensions.includes(ext) || desc.alias.includes(ext)
-  );
-  return matched ? matched.name : ext.toUpperCase();
-}
-
 export const tnotesHighlightStyle = HighlightStyle.define([
   { tag: tags.heading1, color: 'var(--syn-heading1)', fontWeight: '700', fontSize: '1.26em' },
   { tag: tags.heading2, color: 'var(--syn-heading2)', fontWeight: '700', fontSize: '1.15em' },
@@ -288,10 +278,17 @@ export function buildEditorTheme(isDark: boolean): Extension {
   );
 }
 
-export const tnotesEditorTheme = buildEditorTheme(true);
+const darkEditorTheme = buildEditorTheme(true);
+const lightEditorTheme = buildEditorTheme(false);
+
+export const tnotesEditorTheme = darkEditorTheme;
+
+export function editorThemeForKind(isDark: boolean): Extension {
+  return isDark ? darkEditorTheme : lightEditorTheme;
+}
 
 export function reconfigureThemeEffect(isDark: boolean): StateEffect<unknown> {
-  return themeCompartment.reconfigure(buildEditorTheme(isDark));
+  return themeCompartment.reconfigure(editorThemeForKind(isDark));
 }
 
 export interface EditorCallbacks {
@@ -406,7 +403,7 @@ export function createEditorState(
     reviewCommentsExtension(),
     languageCompartment.of(languageExtensionForFile(filePath)),
     syntaxHighlighting(tnotesHighlightStyle),
-    themeCompartment.of(buildEditorTheme(callbacks.isDarkTheme ?? true)),
+    themeCompartment.of(editorThemeForKind(callbacks.isDarkTheme ?? true)),
     keymap.of([
       {
         key: 'Mod-s',

@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
 	chroma "github.com/alecthomas/chroma/v2"
 	chromahtml "github.com/alecthomas/chroma/v2/formatters/html"
@@ -189,10 +190,19 @@ func offsetToLine(lineStarts []int, offset int) int {
 	return idx
 }
 
+const maxHighlightCacheEntries = 256
+
 // codeBlockRenderer renders FencedCodeBlock nodes with Chroma CSS classes and data-line attributes.
+// Coalesced lexers and highlighted HTML blocks are cached in-memory so unchanged code blocks
+// skip Chroma tokenization during live typing.
 type codeBlockRenderer struct {
 	formatter *chromahtml.Formatter
 	style     *chroma.Style
+
+	mu        sync.RWMutex
+	lexers    map[string]chroma.Lexer
+	hlCache   map[string]string
+	hlOrder   []string
 }
 
 func newCodeBlockRenderer() *codeBlockRenderer {
@@ -201,7 +211,9 @@ func newCodeBlockRenderer() *codeBlockRenderer {
 			chromahtml.WithClasses(true),
 			chromahtml.PreventSurroundingPre(true),
 		),
-		style: styles.Fallback,
+		style:   styles.Fallback,
+		lexers:  make(map[string]chroma.Lexer, 16),
+		hlCache: make(map[string]string, 64),
 	}
 }
 
@@ -262,22 +274,69 @@ func (r *codeBlockRenderer) renderFencedCodeBlock(w util.BufWriter, source []byt
 	return ast.WalkSkipChildren, nil
 }
 
+func (r *codeBlockRenderer) getLexer(lang string) chroma.Lexer {
+	key := strings.ToLower(lang)
+	r.mu.RLock()
+	if lex, ok := r.lexers[key]; ok {
+		r.mu.RUnlock()
+		return lex
+	}
+	r.mu.RUnlock()
+
+	lex := lexers.Get(lang)
+	if lex != nil {
+		lex = chroma.Coalesce(lex)
+	}
+	r.mu.Lock()
+	if len(r.lexers) < 64 {
+		r.lexers[key] = lex
+	}
+	r.mu.Unlock()
+	return lex
+}
+
 func (r *codeBlockRenderer) highlight(lang, code string) (string, bool) {
 	if lang == "" {
 		return "", false
 	}
-	lexer := lexers.Get(lang)
+
+	cacheKey := lang + "\x00" + code
+	if len(code) <= 32*1024 {
+		r.mu.RLock()
+		if cached, ok := r.hlCache[cacheKey]; ok {
+			r.mu.RUnlock()
+			return cached, true
+		}
+		r.mu.RUnlock()
+	}
+
+	lexer := r.getLexer(lang)
 	if lexer == nil {
 		return "", false
 	}
-	lexer = chroma.Coalesce(lexer)
 	iterator, err := lexer.Tokenise(nil, code)
 	if err != nil {
 		return "", false
 	}
 	var out bytes.Buffer
+	out.Grow(len(code) * 2)
 	if err := r.formatter.Format(&out, r.style, iterator); err != nil {
 		return "", false
 	}
-	return out.String(), true
+	highlighted := out.String()
+
+	if len(code) <= 32*1024 {
+		r.mu.Lock()
+		if _, exists := r.hlCache[cacheKey]; !exists {
+			if len(r.hlOrder) >= maxHighlightCacheEntries {
+				evict := r.hlOrder[0]
+				r.hlOrder = r.hlOrder[1:]
+				delete(r.hlCache, evict)
+			}
+			r.hlCache[cacheKey] = highlighted
+			r.hlOrder = append(r.hlOrder, cacheKey)
+		}
+		r.mu.Unlock()
+	}
+	return highlighted, true
 }

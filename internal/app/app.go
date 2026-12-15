@@ -49,6 +49,9 @@ type App struct {
 	teamCfgCached   bool
 	teamCfgRoot     string
 	teamCfgSnapshot workspace.TeamConfig
+	treeCached      bool
+	treeRoot        string
+	treeSnapshot    []FileNode
 }
 
 // NewApp constructs a new App with the DocumentEngine registry, export pipeline,
@@ -273,10 +276,30 @@ func (a *App) Shutdown(_ context.Context) {
 	}
 }
 
-// GetWorkspace returns the active workspace metadata and file tree.
+func (a *App) workspaceRootPath() string {
+	a.mu.RLock()
+	root := a.workspaceRoot
+	a.mu.RUnlock()
+	return root
+}
+
+func (a *App) invalidateTreeCache() {
+	a.mu.Lock()
+	a.treeCached = false
+	a.treeRoot = ""
+	a.treeSnapshot = nil
+	a.mu.Unlock()
+}
+
+// GetWorkspace returns the active workspace metadata and file tree (reusing the cached scan when fresh).
 func (a *App) GetWorkspace() (WorkspaceInfo, error) {
 	a.mu.RLock()
 	root := a.workspaceRoot
+	if root != "" && a.treeCached && a.treeRoot == root {
+		files := a.treeSnapshot
+		a.mu.RUnlock()
+		return WorkspaceInfo{Root: root, Name: filepath.Base(root), Files: files}, nil
+	}
 	a.mu.RUnlock()
 
 	if root == "" {
@@ -286,6 +309,13 @@ func (a *App) GetWorkspace() (WorkspaceInfo, error) {
 	if err != nil {
 		return WorkspaceInfo{}, err
 	}
+	a.mu.Lock()
+	if a.workspaceRoot == root {
+		a.treeSnapshot = files
+		a.treeRoot = root
+		a.treeCached = true
+	}
+	a.mu.Unlock()
 	return WorkspaceInfo{
 		Root:  root,
 		Name:  filepath.Base(root),
@@ -339,6 +369,7 @@ func (a *App) OpenWorkspace(dirPath string) (WorkspaceInfo, error) {
 	watcher, err := newWorkspaceWatcher(
 		absRoot,
 		func() {
+			a.invalidateTreeCache()
 			if a.ctx != nil {
 				runtime.EventsEmit(a.ctx, EventWorkspaceTreeChanged)
 			}
@@ -366,6 +397,9 @@ func (a *App) OpenWorkspace(dirPath string) (WorkspaceInfo, error) {
 	a.watcher = watcher
 	a.teamCfgCached = false
 	a.teamCfgRoot = ""
+	a.treeSnapshot = files
+	a.treeRoot = absRoot
+	a.treeCached = true
 	a.mu.Unlock()
 
 	if a.snippetMgr != nil {
@@ -386,21 +420,27 @@ func (a *App) OpenWorkspace(dirPath string) (WorkspaceInfo, error) {
 
 // GetFileTree rescans and returns the file tree of the active workspace.
 func (a *App) GetFileTree() ([]FileNode, error) {
-	a.mu.RLock()
-	root := a.workspaceRoot
-	a.mu.RUnlock()
-
+	root := a.workspaceRootPath()
 	if root == "" {
 		return []FileNode{}, nil
 	}
-	return scanDirectory(root, root, 0)
+	files, err := scanDirectory(root, root, 0)
+	if err != nil {
+		return nil, err
+	}
+	a.mu.Lock()
+	if a.workspaceRoot == root {
+		a.treeSnapshot = files
+		a.treeRoot = root
+		a.treeCached = true
+	}
+	a.mu.Unlock()
+	return files, nil
 }
 
 // ReadFile reads a UTF-8 text file inside the active workspace.
 func (a *App) ReadFile(relPath string) (FileContent, error) {
-	a.mu.RLock()
-	root := a.workspaceRoot
-	a.mu.RUnlock()
+	root := a.workspaceRootPath()
 
 	target, err := resolveWorkspacePath(root, relPath)
 	if err != nil {
@@ -465,9 +505,7 @@ func (a *App) loadTeamConfigCached(root string) (workspace.TeamConfig, error) {
 // SaveFile writes content to an existing or new file inside the active workspace and returns
 // the persisted FileContent (including applied team formatting) so callers avoid a second ReadFile RPC (OPT-04.2).
 func (a *App) SaveFile(relPath string, content string) (FileContent, error) {
-	a.mu.RLock()
-	root := a.workspaceRoot
-	a.mu.RUnlock()
+	root := a.workspaceRootPath()
 
 	target, err := resolveWorkspacePath(root, relPath)
 	if err != nil {
@@ -505,9 +543,7 @@ func (a *App) SaveFile(relPath string, content string) (FileContent, error) {
 
 // CreateFile creates a new empty file (and missing parent directories) inside the active workspace.
 func (a *App) CreateFile(relPath string) (FileNode, error) {
-	a.mu.RLock()
-	root := a.workspaceRoot
-	a.mu.RUnlock()
+	root := a.workspaceRootPath()
 
 	target, err := resolveWorkspacePath(root, relPath)
 	if err != nil {
@@ -522,6 +558,7 @@ func (a *App) CreateFile(relPath string) (FileNode, error) {
 	if err := os.WriteFile(target, []byte(""), 0o644); err != nil {
 		return FileNode{}, fmt.Errorf("create file %q: %w", relPath, err)
 	}
+	a.invalidateTreeCache()
 
 	normalizedRel, _ := toSlashRel(root, target)
 	return FileNode{
@@ -534,9 +571,7 @@ func (a *App) CreateFile(relPath string) (FileNode, error) {
 
 // CreateDirectory creates a new directory inside the active workspace.
 func (a *App) CreateDirectory(relPath string) (FileNode, error) {
-	a.mu.RLock()
-	root := a.workspaceRoot
-	a.mu.RUnlock()
+	root := a.workspaceRootPath()
 
 	target, err := resolveWorkspacePath(root, relPath)
 	if err != nil {
@@ -545,6 +580,7 @@ func (a *App) CreateDirectory(relPath string) (FileNode, error) {
 	if err := os.MkdirAll(target, 0o755); err != nil {
 		return FileNode{}, fmt.Errorf("create directory %q: %w", relPath, err)
 	}
+	a.invalidateTreeCache()
 
 	normalizedRel, _ := toSlashRel(root, target)
 	return FileNode{
@@ -557,9 +593,7 @@ func (a *App) CreateDirectory(relPath string) (FileNode, error) {
 
 // RenamePath renames or moves a file or directory within the active workspace without clobbering existing targets (BUG-09.3).
 func (a *App) RenamePath(oldRelPath string, newRelPath string) error {
-	a.mu.RLock()
-	root := a.workspaceRoot
-	a.mu.RUnlock()
+	root := a.workspaceRootPath()
 
 	src, err := resolveWorkspacePath(root, oldRelPath)
 	if err != nil {
@@ -585,14 +619,13 @@ func (a *App) RenamePath(oldRelPath string, newRelPath string) error {
 	if err := os.Rename(src, dst); err != nil {
 		return fmt.Errorf("rename %q to %q: %w", oldRelPath, newRelPath, err)
 	}
+	a.invalidateTreeCache()
 	return nil
 }
 
 // DeletePath removes a file or directory inside the active workspace.
 func (a *App) DeletePath(relPath string) error {
-	a.mu.RLock()
-	root := a.workspaceRoot
-	a.mu.RUnlock()
+	root := a.workspaceRootPath()
 
 	target, err := resolveWorkspacePath(root, relPath)
 	if err != nil {
@@ -601,6 +634,7 @@ func (a *App) DeletePath(relPath string) error {
 	if err := os.RemoveAll(target); err != nil {
 		return fmt.Errorf("delete %q: %w", relPath, err)
 	}
+	a.invalidateTreeCache()
 	return nil
 }
 

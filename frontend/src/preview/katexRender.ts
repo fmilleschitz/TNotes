@@ -1,41 +1,62 @@
-import katex from 'katex';
+/// <reference types="vite/client" />
+
+type KatexModule = typeof import('katex').default;
+
+let katexLoader: Promise<KatexModule> | null = null;
+const MAX_FORMULA_CACHE = 256;
+const formulaCache = new Map<string, string>();
+
+async function loadKatex(): Promise<KatexModule> {
+  if (!katexLoader) {
+    katexLoader = Promise.all([
+      import('katex'),
+      import('katex/dist/katex.min.css'),
+    ]).then(([mod]) => mod.default);
+  }
+  return katexLoader;
+}
+
+function renderFormulaCached(katex: KatexModule, tex: string, displayMode: boolean): string {
+  const key = `${displayMode ? 'D' : 'I'}:${tex}`;
+  const cached = formulaCache.get(key);
+  if (cached !== undefined) {
+    // Refresh LRU order.
+    formulaCache.delete(key);
+    formulaCache.set(key, cached);
+    return cached;
+  }
+  const html = katex.renderToString(tex, {
+    displayMode,
+    throwOnError: false,
+    strict: 'ignore',
+    trust: false,
+  });
+  formulaCache.set(key, html);
+  if (formulaCache.size > MAX_FORMULA_CACHE) {
+    const oldest = formulaCache.keys().next().value;
+    if (oldest !== undefined) formulaCache.delete(oldest);
+  }
+  return html;
+}
 
 /**
- * Renders all Goldmark-emitted LaTeX math placeholders inside `container` using KaTeX.
- * Goldmark outputs HTML-escaped LaTeX inside `.math-block` and `.math-inline` elements,
- * so reading `el.textContent` yields the exact raw formula safely without XSS risk.
+ * Lazily loads KaTeX (+ CSS) only when math placeholders are present, and caches rendered HTML
+ * per formula so live typing never re-parses unchanged LaTeX equations.
  */
-export function renderMathInContainer(container: HTMLElement): void {
-  const blocks = container.querySelectorAll<HTMLElement>('.math-block');
-  for (const el of blocks) {
-    const tex = (el.textContent ?? '').trim();
-    if (!tex) continue;
-    try {
-      katex.render(tex, el, {
-        displayMode: true,
-        throwOnError: false,
-        strict: 'ignore',
-        trust: false,
-      });
-    } catch {
-      el.classList.add('math-error');
-    }
-  }
+export async function renderMathInContainer(container: ParentNode): Promise<boolean> {
+  const nodes = container.querySelectorAll<HTMLElement>('.math-block, .math-inline');
+  if (nodes.length === 0) return false;
 
-  const inlines = container.querySelectorAll<HTMLElement>('.math-inline');
-  for (const el of inlines) {
+  const katex = await loadKatex();
+  for (const el of nodes) {
     const tex = (el.textContent ?? '').trim();
     if (!tex) continue;
-    const displayMode = el.dataset.display === 'true';
+    const displayMode = el.classList.contains('math-block') || el.dataset.display === 'true';
     try {
-      katex.render(tex, el, {
-        displayMode,
-        throwOnError: false,
-        strict: 'ignore',
-        trust: false,
-      });
+      el.innerHTML = renderFormulaCached(katex, tex, displayMode);
     } catch {
       el.classList.add('math-error');
     }
   }
+  return true;
 }

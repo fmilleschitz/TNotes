@@ -169,6 +169,10 @@ func toSlashRel(workspaceRoot, absPath string) (string, error) {
 }
 
 func scanDirectory(workspaceRoot, currentDir string, depth int) ([]FileNode, error) {
+	return scanDirectoryRel(currentDir, "", depth)
+}
+
+func scanDirectoryRel(currentDir, relPrefix string, depth int) ([]FileNode, error) {
 	if depth > maxTreeDepth {
 		return nil, nil
 	}
@@ -186,16 +190,14 @@ func scanDirectory(workspaceRoot, currentDir string, depth int) ([]FileNode, err
 		if isDir && isIgnoredDir(name) {
 			continue
 		}
-
 		// Skip symlinks pointing outside or causing loops.
 		if entry.Type()&fs.ModeSymlink != 0 {
 			continue
 		}
 
-		fullPath := filepath.Join(currentDir, name)
-		relPath, err := toSlashRel(workspaceRoot, fullPath)
-		if err != nil {
-			continue
+		relPath := name
+		if relPrefix != "" {
+			relPath = relPrefix + "/" + name
 		}
 
 		node := FileNode{
@@ -204,8 +206,7 @@ func scanDirectory(workspaceRoot, currentDir string, depth int) ([]FileNode, err
 			IsDir: isDir,
 		}
 		if isDir {
-			children, childErr := scanDirectory(workspaceRoot, fullPath, depth+1)
-			if childErr == nil {
+			if children, childErr := scanDirectoryRel(filepath.Join(currentDir, name), relPath, depth+1); childErr == nil {
 				node.Children = children
 			}
 		} else {
@@ -218,8 +219,29 @@ func scanDirectory(workspaceRoot, currentDir string, depth int) ([]FileNode, err
 		if nodes[i].IsDir != nodes[j].IsDir {
 			return nodes[i].IsDir
 		}
-		return strings.ToLower(nodes[i].Name) < strings.ToLower(nodes[j].Name)
+		return compareFoldASCII(nodes[i].Name, nodes[j].Name)
 	})
 
 	return nodes, nil
+}
+
+// compareFoldASCII orders filenames case-insensitively without allocating lowercased copies.
+func compareFoldASCII(a, b string) bool {
+	minLen := len(a)
+	if len(b) < minLen {
+		minLen = len(b)
+	}
+	for i := 0; i < minLen; i++ {
+		ca, cb := a[i], b[i]
+		if ca >= 'A' && ca <= 'Z' {
+			ca += 'a' - 'A'
+		}
+		if cb >= 'A' && cb <= 'Z' {
+			cb += 'a' - 'A'
+		}
+		if ca != cb {
+			return ca < cb
+		}
+	}
+	return len(a) < len(b)
 }

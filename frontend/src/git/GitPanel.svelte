@@ -1,4 +1,5 @@
 <script lang="ts">
+  import '../styles/sidepanel.css';
   import type {
     CreatePRRequest,
     GitBranchInfo,
@@ -232,7 +233,7 @@
   }
 </script>
 
-<aside class="panel">
+<aside class="panel side-panel">
   <div class="panel-header">
     <div class="panel-title">
       <span class="label">GIT &amp; TEAM</span>
@@ -727,63 +728,12 @@
 </aside>
 
 <style>
-  .panel {
-    height: 100%;
-    background: var(--bg-sidebar);
-    border-right: 1px solid var(--border-subtle);
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
-    overflow: hidden;
-  }
-
-  .panel-header {
-    height: var(--topbar-height);
-    padding: 0 10px 0 12px;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    border-bottom: 1px solid var(--border-subtle);
-    gap: 8px;
-    flex-shrink: 0;
-  }
-
-  .panel-title {
-    display: flex;
-    flex-direction: column;
-    line-height: 1.15;
-    min-width: 0;
-  }
-
-  .panel-title .label {
-    font-size: 9.5px;
-    letter-spacing: 0.08em;
-    color: var(--text-muted);
-    font-weight: 600;
-  }
-
   .panel-title .sub {
     font-size: 12px;
     color: var(--accent);
-    font-weight: 600;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-  }
-
-  .icon-btn {
-    background: transparent;
-    border: 1px solid var(--border-subtle);
-    color: var(--text-secondary);
-    border-radius: 4px;
-    padding: 3px 7px;
-    font-size: 11px;
-    cursor: pointer;
-  }
-
-  .icon-btn:hover:not(:disabled) {
-    background: var(--bg-hover);
-    color: var(--text-primary);
   }
 
   .sub-tabs {

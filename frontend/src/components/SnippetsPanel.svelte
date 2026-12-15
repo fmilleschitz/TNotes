@@ -1,4 +1,5 @@
 <script lang="ts">
+  import '../styles/sidepanel.css';
   import type { Snippet } from '../lib/types';
 
   interface Props {
@@ -117,7 +118,7 @@
   }
 </script>
 
-<aside class="panel">
+<aside class="panel side-panel">
   <div class="panel-header">
     <div class="panel-title">
       <span class="label">SNIPPETS</span>
@@ -277,95 +278,10 @@
 </aside>
 
 <style>
-  .panel {
-    height: 100%;
-    background: var(--bg-sidebar);
-    border-right: 1px solid var(--border-subtle);
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
-    overflow: hidden;
-  }
-
-  .panel-header {
-    height: var(--topbar-height);
-    padding: 0 10px 0 12px;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    border-bottom: 1px solid var(--border-subtle);
-    gap: 8px;
-    flex-shrink: 0;
-  }
-
-  .panel-title {
-    display: flex;
-    flex-direction: column;
-    line-height: 1.15;
-    min-width: 0;
-  }
-
-  .panel-title .label {
-    font-size: 9.5px;
-    letter-spacing: 0.08em;
-    color: var(--text-muted);
-    font-weight: 600;
-  }
-
-  .panel-title .sub {
-    font-size: 11.5px;
-    color: var(--text-primary);
-    font-weight: 600;
-  }
-
   .header-actions {
     display: flex;
     gap: 4px;
     align-items: center;
-  }
-
-  .icon-btn {
-    background: transparent;
-    border: 1px solid var(--border-subtle);
-    color: var(--text-secondary);
-    border-radius: 4px;
-    padding: 3px 7px;
-    font-size: 11px;
-    font-weight: 600;
-    cursor: pointer;
-  }
-
-  .icon-btn:hover {
-    background: var(--bg-hover);
-    color: var(--text-primary);
-  }
-
-  .icon-btn.accent {
-    background: var(--accent-soft);
-    border-color: var(--accent-border);
-    color: var(--accent);
-  }
-
-  .controls {
-    padding: 10px;
-    display: flex;
-    flex-direction: column;
-    gap: 7px;
-    border-bottom: 1px solid var(--border-subtle);
-    flex-shrink: 0;
-  }
-
-  .search-input {
-    width: 100%;
-    background: var(--bg-input);
-    border: 1px solid var(--border-subtle);
-    border-radius: 7px;
-    padding: 6px 9px;
-    font-size: 12px;
-  }
-
-  .search-input:focus {
-    border-color: var(--accent);
   }
 
   .scope-tabs {
@@ -407,40 +323,6 @@
     color: var(--accent);
   }
 
-  .list-scroll {
-    flex: 1;
-    overflow-y: auto;
-    padding: 8px;
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-  }
-
-  .empty {
-    padding: 24px 12px;
-    text-align: center;
-    color: var(--text-muted);
-    font-size: 12px;
-  }
-
-  .card {
-    background: var(--bg-panel);
-    border: 1px solid var(--border-subtle);
-    border-radius: 9px;
-    padding: 10px 11px;
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    box-shadow: var(--shadow-card);
-  }
-
-  .card-top {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 6px;
-  }
-
   .trigger {
     font-family: var(--font-mono);
     font-size: 12px;
@@ -473,18 +355,6 @@
     background: var(--success-soft);
   }
 
-  .card-title {
-    font-size: 12.5px;
-    font-weight: 600;
-    color: var(--text-primary);
-  }
-
-  .card-desc {
-    font-size: 11.5px;
-    color: var(--text-muted);
-    line-height: 1.35;
-  }
-
   .card-preview {
     margin: 2px 0 0 0;
     padding: 7px 9px;
@@ -499,131 +369,5 @@
     overflow: hidden;
     white-space: pre-wrap;
     word-break: break-word;
-  }
-
-  .card-actions {
-    display: flex;
-    gap: 5px;
-    margin-top: 3px;
-  }
-
-  .mini-btn {
-    background: var(--bg-elevated);
-    border: 1px solid var(--border-strong);
-    border-radius: 4px;
-    padding: 3px 8px;
-    font-size: 11px;
-    color: var(--text-secondary);
-    cursor: pointer;
-  }
-
-  .mini-btn:hover:not(:disabled) {
-    color: var(--text-primary);
-    border-color: var(--accent);
-  }
-
-  .mini-btn:disabled {
-    opacity: 0.45;
-    cursor: not-allowed;
-  }
-
-  .mini-btn.primary {
-    background: var(--accent-soft);
-    border-color: var(--accent-border);
-    color: var(--accent);
-    font-weight: 600;
-  }
-
-  .mini-btn.danger:hover {
-    border-color: var(--danger);
-    color: var(--danger);
-  }
-
-  .editor-form {
-    flex: 1;
-    overflow-y: auto;
-    padding: 12px;
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-  }
-
-  .form-title {
-    font-size: 13px;
-    font-weight: 650;
-    color: var(--text-heading);
-  }
-
-  .form-error {
-    padding: 7px 9px;
-    border-radius: 6px;
-    background: var(--danger-soft);
-    border: 1px solid var(--danger);
-    color: var(--danger);
-    font-size: 11.5px;
-  }
-
-  .row-2 {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 6px;
-  }
-
-  .field {
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
-    font-size: 11px;
-    color: var(--text-muted);
-  }
-
-  .field input,
-  .field select,
-  .field textarea {
-    width: 100%;
-    background: var(--bg-input);
-    border: 1px solid var(--border-strong);
-    border-radius: 6px;
-    padding: 6px 8px;
-    font-size: 12px;
-    color: var(--text-primary);
-  }
-
-  .field textarea {
-    resize: vertical;
-    line-height: 1.45;
-  }
-
-  .field input:focus,
-  .field select:focus,
-  .field textarea:focus {
-    border-color: var(--accent);
-  }
-
-  .mono {
-    font-family: var(--font-mono);
-  }
-
-  .form-actions {
-    display: flex;
-    justify-content: flex-end;
-    gap: 6px;
-    margin-top: 4px;
-  }
-
-  .btn {
-    background: var(--bg-elevated);
-    border: 1px solid var(--border-strong);
-    border-radius: 5px;
-    padding: 5px 11px;
-    font-size: 12px;
-    cursor: pointer;
-  }
-
-  .btn.primary {
-    background: var(--accent);
-    border-color: var(--accent);
-    color: var(--text-on-accent);
-    font-weight: 600;
   }
 </style>

@@ -15,7 +15,6 @@ import '@fontsource/ibm-plex-sans/latin-400.css';
 import '@fontsource/ibm-plex-sans/latin-600.css';
 import '@fontsource/source-serif-4/latin-400.css';
 import '@fontsource/source-serif-4/latin-600.css';
-import 'katex/dist/katex.min.css';
 import './app.css';
 import App from './App.svelte';
 import { applyAppearanceToDocument, loadCachedAppearance } from './lib/appearance';

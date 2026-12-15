@@ -102,11 +102,14 @@ type Client interface {
 }
 
 // Runner implements Client using the system `git` binary via os/exec.
-type Runner struct{}
+type Runner struct {
+	rootMu    sync.RWMutex
+	rootCache map[string]string
+}
 
 // NewRunner creates a new local git CLI runner.
 func NewRunner() *Runner {
-	return &Runner{}
+	return &Runner{rootCache: make(map[string]string, 8)}
 }
 
 var (
@@ -125,11 +128,30 @@ func Available() bool {
 
 // resolveRepoRoot finds the top-level Git working tree root containing dir so repo-relative
 // paths always work even when the open workspace is a subdirectory of the Git repository (BUG-07).
+// Positive lookups are cached and validated with a single os.Stat(.git) to avoid repeated `git rev-parse` spawns.
 func (r *Runner) resolveRepoRoot(ctx context.Context, dir string) (string, error) {
-	if strings.TrimSpace(dir) == "" {
+	trimmed := strings.TrimSpace(dir)
+	if trimmed == "" {
 		return "", errors.New("repository directory is required")
 	}
-	rootOut, stderr, err := r.run(ctx, dir, localGitTimeout, "rev-parse", "--show-toplevel")
+	cacheKey := trimmed
+	if abs, err := filepath.Abs(trimmed); err == nil {
+		cacheKey = abs
+	}
+
+	r.rootMu.RLock()
+	cached := r.rootCache[cacheKey]
+	r.rootMu.RUnlock()
+	if cached != "" {
+		if _, err := os.Stat(filepath.Join(cached, ".git")); err == nil {
+			return cached, nil
+		}
+		r.rootMu.Lock()
+		delete(r.rootCache, cacheKey)
+		r.rootMu.Unlock()
+	}
+
+	rootOut, stderr, err := r.run(ctx, trimmed, localGitTimeout, "rev-parse", "--show-toplevel")
 	if err != nil {
 		return "", fmt.Errorf("not a git repository: %w (%s)", err, strings.TrimSpace(stderr))
 	}
@@ -137,16 +159,35 @@ func (r *Runner) resolveRepoRoot(ctx context.Context, dir string) (string, error
 	if root == "" {
 		return "", errors.New("not a git repository")
 	}
+
+	r.rootMu.Lock()
+	if r.rootCache == nil {
+		r.rootCache = make(map[string]string, 8)
+	}
+	if len(r.rootCache) >= 64 {
+		clear(r.rootCache)
+	}
+	r.rootCache[cacheKey] = root
+	r.rootMu.Unlock()
 	return root, nil
+}
+
+// RepoRoot resolves the top-level Git repository root containing repoDir (cached).
+func (r *Runner) RepoRoot(ctx context.Context, repoDir string) (string, bool) {
+	if !Available() || strings.TrimSpace(repoDir) == "" {
+		return "", false
+	}
+	root, err := r.resolveRepoRoot(ctx, repoDir)
+	if err != nil {
+		return "", false
+	}
+	return root, true
 }
 
 // RemoteInfoRaw resolves only the repository root and primary remote URL without running `git status`.
 func (r *Runner) RemoteInfoRaw(ctx context.Context, repoDir string) (repoRoot, remoteName, remoteURL string, isRepo bool) {
-	if !Available() || strings.TrimSpace(repoDir) == "" {
-		return "", "", "", false
-	}
-	root, err := r.resolveRepoRoot(ctx, repoDir)
-	if err != nil {
+	root, ok := r.RepoRoot(ctx, repoDir)
+	if !ok {
 		return "", "", "", false
 	}
 	name, url := r.primaryRemote(ctx, root)
@@ -169,21 +210,8 @@ func (r *Runner) primaryRemote(ctx context.Context, repoRoot string) (string, st
 }
 
 func (r *Runner) run(ctx context.Context, dir string, timeout time.Duration, args ...string) (string, string, error) {
-	if !Available() {
-		return "", "", errors.New("git executable not found on PATH")
-	}
-	runCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-
-	cmd := exec.CommandContext(runCtx, "git", args...)
-	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")
-
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	err := cmd.Run()
-	return stdout.String(), stderr.String(), err
+	raw, stderr, err := r.runRaw(ctx, dir, timeout, args...)
+	return string(raw), stderr, err
 }
 
 func (r *Runner) runRaw(ctx context.Context, dir string, timeout time.Duration, args ...string) ([]byte, string, error) {
@@ -214,17 +242,36 @@ func (r *Runner) Summary(ctx context.Context, repoDir string) (RepoSummary, erro
 		return summary, nil
 	}
 
-	rootOut, _, err := r.run(ctx, repoDir, localGitTimeout, "rev-parse", "--show-toplevel")
+	root, err := r.resolveRepoRoot(ctx, repoDir)
 	if err != nil {
 		// Directory is simply not inside a Git repository.
 		return summary, nil
 	}
 	summary.IsRepo = true
-	summary.Root = strings.TrimSpace(rootOut)
+	summary.Root = root
 
-	statusRaw, stderr, err := r.runRaw(ctx, summary.Root, localGitTimeout, "status", "--porcelain=v2", "--branch", "-uall", "-z")
-	if err != nil {
-		return summary, fmt.Errorf("git status: %w (%s)", err, strings.TrimSpace(stderr))
+	// Run git status and remote URL lookup concurrently to halve wall-clock latency.
+	var (
+		wg         sync.WaitGroup
+		statusRaw  []byte
+		stderr     string
+		statusErr  error
+		remoteName string
+		remoteURL  string
+	)
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		statusRaw, stderr, statusErr = r.runRaw(ctx, root, localGitTimeout, "status", "--porcelain=v2", "--branch", "-uall", "-z")
+	}()
+	go func() {
+		defer wg.Done()
+		remoteName, remoteURL = r.primaryRemote(ctx, root)
+	}()
+	wg.Wait()
+
+	if statusErr != nil {
+		return summary, fmt.Errorf("git status: %w (%s)", statusErr, strings.TrimSpace(stderr))
 	}
 
 	parsed := parsePorcelainV2Z(statusRaw)
@@ -235,9 +282,8 @@ func (r *Runner) Summary(ctx context.Context, repoDir string) (RepoSummary, erro
 	summary.Detached = parsed.Detached
 	summary.Files = parsed.Files
 	summary.Clean = len(parsed.Files) == 0
-
-	// Resolve primary remote URL (prefer origin, fallback to first configured remote).
-	summary.RemoteName, summary.RemoteURL = r.primaryRemote(ctx, summary.Root)
+	summary.RemoteName = remoteName
+	summary.RemoteURL = remoteURL
 
 	return summary, nil
 }

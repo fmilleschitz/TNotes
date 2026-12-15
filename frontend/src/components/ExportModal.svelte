@@ -323,7 +323,7 @@
   .format-tabs button.active {
     color: var(--accent);
     border-bottom-color: var(--accent);
-    background: rgba(56, 189, 248, 0.06);
+    background: var(--accent-soft);
   }
 
   .form {
@@ -336,8 +336,8 @@
   .error-box {
     padding: 8px 10px;
     border-radius: 6px;
-    background: rgba(248, 113, 113, 0.14);
-    border: 1px solid rgba(248, 113, 113, 0.4);
+    background: var(--danger-soft);
+    border: 1px solid var(--danger);
     color: var(--danger);
     font-size: 12px;
     line-height: 1.4;

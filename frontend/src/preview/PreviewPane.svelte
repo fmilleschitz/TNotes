@@ -34,8 +34,11 @@
 
   let debounceTimer: ReturnType<typeof setTimeout> | null = null;
   let renderSeq = 0;
+  let lastRenderedPath = '';
+  let lastRenderedHtml = '';
   let suppressScrollUntil = 0;
   let scrollRafId: number | null = null;
+  let anchorRafId: number | null = null;
   let cachedAnchors: LineAnchor[] = [];
   let resizeObserver: ResizeObserver | null = null;
 
@@ -67,7 +70,7 @@
     return stack.length > 0 ? stack.join('/') : null;
   }
 
-  function rewriteWorkspaceImages(container: HTMLElement, docPath: string): void {
+  function rewriteWorkspaceImages(container: ParentNode, docPath: string): void {
     const imgs = container.querySelectorAll<HTMLImageElement>('img[src]');
     for (const img of imgs) {
       const rawSrc = (img.getAttribute('src') ?? '').trim();
@@ -87,16 +90,61 @@
       if (!resolved) continue;
       const encoded = resolved.split('/').map(encodeURIComponent).join('/');
       img.setAttribute('src', `/workspace-asset/${encoded}`);
-      img.addEventListener('load', refreshAnchors, { once: true });
     }
   }
 
-  function refreshAnchors(): void {
-    if (!scrollEl) {
-      cachedAnchors = [];
+  function scheduleRefreshAnchors(): void {
+    if (anchorRafId !== null) return;
+    anchorRafId = requestAnimationFrame(() => {
+      anchorRafId = null;
+      if (!scrollEl) {
+        cachedAnchors = [];
+        return;
+      }
+      cachedAnchors = collectLineAnchors(scrollEl);
+    });
+  }
+
+  /**
+   * Incrementally patches top-level preview blocks against a pre-rendered fragment so unchanged
+   * paragraphs, images, code blocks, and KaTeX formulas stay mounted with zero flicker/reflow.
+   */
+  function patchPreviewDOM(target: HTMLElement, incoming: DocumentFragment): void {
+    const nextNodes = Array.from(incoming.childNodes);
+    const oldNodes = Array.from(target.childNodes);
+    const shared = Math.min(oldNodes.length, nextNodes.length);
+
+    for (let i = 0; i < shared; i++) {
+      const oldNode = oldNodes[i];
+      const newNode = nextNodes[i];
+      if (!oldNode.isEqualNode(newNode)) {
+        oldNode.replaceWith(newNode);
+        attachImageLoadListeners(newNode);
+      }
+    }
+    if (nextNodes.length > shared) {
+      const tail = document.createDocumentFragment();
+      for (let i = shared; i < nextNodes.length; i++) {
+        attachImageLoadListeners(nextNodes[i]);
+        tail.appendChild(nextNodes[i]);
+      }
+      target.appendChild(tail);
+    } else if (oldNodes.length > shared) {
+      for (let i = oldNodes.length - 1; i >= shared; i--) {
+        oldNodes[i].remove();
+      }
+    }
+  }
+
+  function attachImageLoadListeners(node: ChildNode): void {
+    if (!(node instanceof HTMLElement)) return;
+    if (node.tagName === 'IMG') {
+      node.addEventListener('load', scheduleRefreshAnchors, { once: true });
       return;
     }
-    cachedAnchors = collectLineAnchors(scrollEl);
+    for (const img of node.querySelectorAll('img')) {
+      img.addEventListener('load', scheduleRefreshAnchors, { once: true });
+    }
   }
 
   async function executeRender(path: string, text: string, seq: number) {
@@ -104,10 +152,19 @@
       const html = await renderDocument(path, text);
       if (seq !== renderSeq || !articleEl) return;
       renderError = null;
-      articleEl.innerHTML = html;
-      rewriteWorkspaceImages(articleEl, path);
-      renderMathInContainer(articleEl);
-      refreshAnchors();
+
+      if (path === lastRenderedPath && html === lastRenderedHtml) return;
+      lastRenderedPath = path;
+      lastRenderedHtml = html;
+
+      const tpl = document.createElement('template');
+      tpl.innerHTML = html;
+      rewriteWorkspaceImages(tpl.content, path);
+      await renderMathInContainer(tpl.content);
+      if (seq !== renderSeq || !articleEl) return;
+
+      patchPreviewDOM(articleEl, tpl.content);
+      scheduleRefreshAnchors();
     } catch (err) {
       if (seq !== renderSeq) return;
       renderError = err instanceof Error ? err.message : String(err);
@@ -117,7 +174,7 @@
   onMount(() => {
     if (articleEl && typeof ResizeObserver !== 'undefined') {
       resizeObserver = new ResizeObserver(() => {
-        refreshAnchors();
+        scheduleRefreshAnchors();
       });
       resizeObserver.observe(articleEl);
     }
@@ -186,6 +243,7 @@
   onDestroy(() => {
     if (debounceTimer) clearTimeout(debounceTimer);
     if (scrollRafId !== null) cancelAnimationFrame(scrollRafId);
+    if (anchorRafId !== null) cancelAnimationFrame(anchorRafId);
     resizeObserver?.disconnect();
   });
 </script>

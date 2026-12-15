@@ -42,66 +42,45 @@ function isWailsRuntime(): boolean {
   return typeof window !== 'undefined' && typeof (window as unknown as Record<string, unknown>).go === 'object';
 }
 
+async function wailsOr<T>(fallback: T, fn: () => Promise<unknown>): Promise<T> {
+  if (!isWailsRuntime()) return fallback;
+  const res = await fn();
+  return (res ?? fallback) as T;
+}
+
+const EMPTY_GIT_SUMMARY: GitRepoSummary = {
+  gitAvailable: false,
+  isRepo: false,
+  root: '',
+  branch: '',
+  ahead: 0,
+  behind: 0,
+  detached: false,
+  files: [],
+  clean: true,
+};
+
+function toWorkspaceInfo(info: { root?: string; name?: string; files?: unknown[] }): WorkspaceInfo {
+  return { root: info.root ?? '', name: info.name ?? '', files: (info.files ?? []) as FileNode[] };
+}
+
+// --- Workspace & Files ---
+
 export async function getWorkspace(): Promise<WorkspaceInfo> {
-  if (!isWailsRuntime()) {
-    return { root: '', name: 'Browser Preview', files: [] };
-  }
-  const info = await WailsApp.GetWorkspace();
-  return {
-    root: info.root ?? '',
-    name: info.name ?? '',
-    files: (info.files ?? []) as FileNode[],
-  };
+  if (!isWailsRuntime()) return { root: '', name: 'Browser Preview', files: [] };
+  return toWorkspaceInfo(await WailsApp.GetWorkspace());
 }
 
 export async function openWorkspaceDialog(): Promise<WorkspaceInfo> {
-  if (!isWailsRuntime()) {
-    return getWorkspace();
-  }
-  const info = await WailsApp.OpenWorkspaceDialog();
-  return {
-    root: info.root ?? '',
-    name: info.name ?? '',
-    files: (info.files ?? []) as FileNode[],
-  };
+  if (!isWailsRuntime()) return getWorkspace();
+  return toWorkspaceInfo(await WailsApp.OpenWorkspaceDialog());
 }
 
-export async function getFileTree(): Promise<FileNode[]> {
-  if (!isWailsRuntime()) return [];
-  const files = await WailsApp.GetFileTree();
-  return (files ?? []) as FileNode[];
-}
-
-export async function readFile(relPath: string): Promise<FileContent> {
-  const file = await WailsApp.ReadFile(relPath);
-  return {
-    path: file.path,
-    name: file.name,
-    content: file.content,
-    modifiedAt: file.modifiedAt,
-  };
-}
-
-export async function saveFile(relPath: string, content: string): Promise<FileContent> {
-  const saved = await WailsApp.SaveFile(relPath, content);
-  return {
-    path: saved.path,
-    name: saved.name,
-    content: saved.content,
-    modifiedAt: saved.modifiedAt,
-  };
-}
-
-export async function getStartupWarnings(): Promise<string[]> {
-  if (!isWailsRuntime()) return [];
-  const warnings = await WailsApp.GetStartupWarnings();
-  return warnings ?? [];
-}
-
-export async function setHasDirtyTabs(dirty: boolean): Promise<void> {
-  if (!isWailsRuntime()) return;
-  await WailsApp.SetHasDirtyTabs(dirty);
-}
+export const getFileTree = (): Promise<FileNode[]> => wailsOr([], () => WailsApp.GetFileTree());
+export const readFile = (relPath: string): Promise<FileContent> => WailsApp.ReadFile(relPath);
+export const saveFile = (relPath: string, content: string): Promise<FileContent> => WailsApp.SaveFile(relPath, content);
+export const getStartupWarnings = (): Promise<string[]> => wailsOr([], () => WailsApp.GetStartupWarnings());
+export const setHasDirtyTabs = (dirty: boolean): Promise<void> => wailsOr(undefined, () => WailsApp.SetHasDirtyTabs(dirty));
 
 export async function openExternalURL(url: string): Promise<void> {
   if (!isWailsRuntime()) {
@@ -111,35 +90,18 @@ export async function openExternalURL(url: string): Promise<void> {
   await WailsApp.OpenExternalURL(url);
 }
 
-export async function createFile(relPath: string): Promise<FileNode> {
-  const node = await WailsApp.CreateFile(relPath);
-  return node as FileNode;
-}
-
-export async function createDirectory(relPath: string): Promise<FileNode> {
-  const node = await WailsApp.CreateDirectory(relPath);
-  return node as FileNode;
-}
-
-export async function renamePath(oldRelPath: string, newRelPath: string): Promise<void> {
-  await WailsApp.RenamePath(oldRelPath, newRelPath);
-}
-
-export async function deletePath(relPath: string): Promise<void> {
-  await WailsApp.DeletePath(relPath);
-}
+export const createFile = (relPath: string): Promise<FileNode> => WailsApp.CreateFile(relPath) as Promise<FileNode>;
+export const createDirectory = (relPath: string): Promise<FileNode> => WailsApp.CreateDirectory(relPath) as Promise<FileNode>;
+export const renamePath = (oldRelPath: string, newRelPath: string): Promise<void> => WailsApp.RenamePath(oldRelPath, newRelPath);
+export const deletePath = (relPath: string): Promise<void> => WailsApp.DeletePath(relPath);
 
 export async function renderMarkdown(text: string): Promise<string> {
-  if (!isWailsRuntime()) {
-    return `<pre>${text.replace(/</g, '&lt;')}</pre>`;
-  }
+  if (!isWailsRuntime()) return `<pre>${text.replace(/</g, '&lt;')}</pre>`;
   return WailsApp.RenderMarkdown(text);
 }
 
 export async function renderDocument(filePath: string, text: string): Promise<string> {
-  if (!isWailsRuntime()) {
-    return renderMarkdown(text);
-  }
+  if (!isWailsRuntime()) return renderMarkdown(text);
   const lower = filePath.toLowerCase();
   if (lower.endsWith('.md') || lower.endsWith('.markdown') || lower.endsWith('.mdx')) {
     return WailsApp.RenderMarkdown(text);
@@ -147,102 +109,37 @@ export async function renderDocument(filePath: string, text: string): Promise<st
   return WailsApp.RenderDocument(filePath, text);
 }
 
-// --- Milestone 2: Snippets (YAML / MD) ---
+// --- Snippets (YAML / MD) & Code Notes (SQLite FTS5) ---
 
-export async function listSnippets(): Promise<Snippet[]> {
-  if (!isWailsRuntime()) return [];
-  const items = await WailsApp.ListSnippets();
-  return (items ?? []) as Snippet[];
-}
+export const listSnippets = (): Promise<Snippet[]> => wailsOr([], () => WailsApp.ListSnippets());
+export const saveSnippet = (snippet: Snippet): Promise<Snippet> =>
+  WailsApp.SaveSnippet(snippetModels.Snippet.createFrom(snippet)) as Promise<Snippet>;
+export const deleteSnippet = (id: string): Promise<void> => WailsApp.DeleteSnippet(id);
 
-export async function saveSnippet(snippet: Snippet): Promise<Snippet> {
-  const saved = await WailsApp.SaveSnippet(snippetModels.Snippet.createFrom(snippet));
-  return saved as Snippet;
-}
+export const searchCodeNotes = (query: string, tag: string, language: string): Promise<CodeNote[]> =>
+  wailsOr([], () => WailsApp.SearchCodeNotes(query, tag, language));
+export const listCodeNoteTags = (): Promise<TagCount[]> => wailsOr([], () => WailsApp.ListCodeNoteTags());
+export const saveCodeNote = (note: CodeNote): Promise<CodeNote> =>
+  WailsApp.SaveCodeNote(snippetModels.CodeNote.createFrom(note)) as Promise<CodeNote>;
+export const deleteCodeNote = (id: string): Promise<void> => WailsApp.DeleteCodeNote(id);
+export const togglePinCodeNote = (id: string): Promise<CodeNote> => WailsApp.TogglePinCodeNote(id) as Promise<CodeNote>;
 
-export async function deleteSnippet(id: string): Promise<void> {
-  await WailsApp.DeleteSnippet(id);
-}
-
-// --- Milestone 2: Code Notes (SQLite FTS5) ---
-
-export async function searchCodeNotes(
-  query: string,
-  tag: string,
-  language: string
-): Promise<CodeNote[]> {
-  if (!isWailsRuntime()) return [];
-  const items = await WailsApp.SearchCodeNotes(query, tag, language);
-  return (items ?? []) as CodeNote[];
-}
-
-export async function listCodeNoteTags(): Promise<TagCount[]> {
-  if (!isWailsRuntime()) return [];
-  const items = await WailsApp.ListCodeNoteTags();
-  return (items ?? []) as TagCount[];
-}
-
-export async function saveCodeNote(note: CodeNote): Promise<CodeNote> {
-  const saved = await WailsApp.SaveCodeNote(snippetModels.CodeNote.createFrom(note));
-  return saved as CodeNote;
-}
-
-export async function deleteCodeNote(id: string): Promise<void> {
-  await WailsApp.DeleteCodeNote(id);
-}
-
-export async function togglePinCodeNote(id: string): Promise<CodeNote> {
-  const updated = await WailsApp.TogglePinCodeNote(id);
-  return updated as CodeNote;
-}
-
-// --- Milestone 2: HTML & Headless PDF Export ---
+// --- HTML & Headless PDF Export ---
 
 export async function detectPDFBrowser(override = ''): Promise<BrowserStatus> {
-  if (!isWailsRuntime()) {
-    return { found: false, path: '', name: '' };
-  }
-  const status = await WailsApp.DetectPDFBrowser(override);
-  return {
-    found: Boolean(status.found),
-    path: status.path ?? '',
-    name: status.name ?? '',
-    isWslWindows: status.isWslWindows,
-  };
+  const status = await wailsOr<BrowserStatus>({ found: false, path: '', name: '' }, () => WailsApp.DetectPDFBrowser(override));
+  return { found: Boolean(status.found), path: status.path ?? '', name: status.name ?? '', isWslWindows: status.isWslWindows };
 }
 
-export async function exportHTMLDialog(
-  defaultName: string,
-  markdown: string,
-  opts: HTMLOptions
-): Promise<string> {
-  return WailsApp.ExportHTMLDialog(defaultName, markdown, appModels.HTMLExportOptions.createFrom(opts));
-}
+export const exportHTMLDialog = (defaultName: string, markdown: string, opts: HTMLOptions): Promise<string> =>
+  WailsApp.ExportHTMLDialog(defaultName, markdown, appModels.HTMLExportOptions.createFrom(opts));
+export const exportPDFDialog = (defaultName: string, markdown: string, opts: PDFOptions): Promise<string> =>
+  WailsApp.ExportPDFDialog(defaultName, markdown, appModels.PDFExportOptions.createFrom(opts));
 
-export async function exportPDFDialog(
-  defaultName: string,
-  markdown: string,
-  opts: PDFOptions
-): Promise<string> {
-  return WailsApp.ExportPDFDialog(defaultName, markdown, appModels.PDFExportOptions.createFrom(opts));
-}
-
-// --- Milestone 3: Git Core Workflows ---
+// --- Git Core Workflows ---
 
 export async function gitSummary(): Promise<GitRepoSummary> {
-  if (!isWailsRuntime()) {
-    return {
-      gitAvailable: false,
-      isRepo: false,
-      root: '',
-      branch: '',
-      ahead: 0,
-      behind: 0,
-      detached: false,
-      files: [],
-      clean: true,
-    };
-  }
+  if (!isWailsRuntime()) return { ...EMPTY_GIT_SUMMARY, files: [] };
   const sum = await WailsApp.GitSummary();
   return {
     gitAvailable: Boolean(sum.gitAvailable),
@@ -260,208 +157,86 @@ export async function gitSummary(): Promise<GitRepoSummary> {
   };
 }
 
-export async function gitBranches(): Promise<GitBranchInfo[]> {
-  if (!isWailsRuntime()) return [];
-  const items = await WailsApp.GitBranches();
-  return (items ?? []) as GitBranchInfo[];
-}
+export const gitBranches = (): Promise<GitBranchInfo[]> => wailsOr([], () => WailsApp.GitBranches());
+export const gitCreateBranch = (name: string, checkout = true): Promise<void> => WailsApp.GitCreateBranch(name, checkout);
+export const gitCheckoutBranch = (name: string): Promise<void> => WailsApp.GitCheckoutBranch(name);
+export const gitStageFile = (relPath: string): Promise<void> => WailsApp.GitStageFile(relPath);
+export const gitStageAll = (): Promise<void> => WailsApp.GitStageAll();
+export const gitUnstageFile = (relPath: string): Promise<void> => WailsApp.GitUnstageFile(relPath);
+export const gitUnstageAll = (): Promise<void> => WailsApp.GitUnstageAll();
+export const gitDiscardFile = (relPath: string): Promise<void> => WailsApp.GitDiscardFile(relPath);
+export const gitCommit = (message: string): Promise<GitCommitInfo> => WailsApp.GitCommit(message) as Promise<GitCommitInfo>;
+export const gitPull = (): Promise<string> => WailsApp.GitPull();
+export const gitPush = (setUpstream: boolean): Promise<string> => WailsApp.GitPush(setUpstream);
+export const gitRecentCommits = (limit = 12): Promise<GitCommitInfo[]> => wailsOr([], () => WailsApp.GitRecentCommits(limit));
+export const gitFileDiff = (relPath: string, staged: boolean): Promise<GitFileDiff> =>
+  WailsApp.GitFileDiff(relPath, staged) as Promise<GitFileDiff>;
 
-export async function gitCreateBranch(name: string, checkout = true): Promise<void> {
-  await WailsApp.GitCreateBranch(name, checkout);
-}
+// --- Team Workspaces & GitHub/GitLab Reviews ---
 
-export async function gitCheckoutBranch(name: string): Promise<void> {
-  await WailsApp.GitCheckoutBranch(name);
-}
-
-export async function gitStageFile(relPath: string): Promise<void> {
-  await WailsApp.GitStageFile(relPath);
-}
-
-export async function gitStageAll(): Promise<void> {
-  await WailsApp.GitStageAll();
-}
-
-export async function gitUnstageFile(relPath: string): Promise<void> {
-  await WailsApp.GitUnstageFile(relPath);
-}
-
-export async function gitUnstageAll(): Promise<void> {
-  await WailsApp.GitUnstageAll();
-}
-
-export async function gitDiscardFile(relPath: string): Promise<void> {
-  await WailsApp.GitDiscardFile(relPath);
-}
-
-export async function gitCommit(message: string): Promise<GitCommitInfo> {
-  const c = await WailsApp.GitCommit(message);
-  return c as GitCommitInfo;
-}
-
-export async function gitPull(): Promise<string> {
-  return WailsApp.GitPull();
-}
-
-export async function gitPush(setUpstream: boolean): Promise<string> {
-  return WailsApp.GitPush(setUpstream);
-}
-
-export async function gitRecentCommits(limit = 12): Promise<GitCommitInfo[]> {
-  if (!isWailsRuntime()) return [];
-  const list = await WailsApp.GitRecentCommits(limit);
-  return (list ?? []) as GitCommitInfo[];
-}
-
-export async function gitFileDiff(relPath: string, staged: boolean): Promise<GitFileDiff> {
-  const diff = await WailsApp.GitFileDiff(relPath, staged);
-  return diff as GitFileDiff;
-}
-
-// --- Milestone 3: Shared Team Workspaces (.doceditor/) ---
-
-export async function getTeamConfig(): Promise<TeamConfig | null> {
-  if (!isWailsRuntime()) return null;
-  const cfg = await WailsApp.GetTeamConfig();
-  return cfg as TeamConfig;
-}
-
-export async function initTeamWorkspace(teamName: string): Promise<TeamConfig> {
-  const cfg = await WailsApp.InitTeamWorkspace(teamName);
-  return cfg as TeamConfig;
-}
-
-export async function saveTeamConfig(cfg: TeamConfig): Promise<TeamConfig> {
-  const saved = await WailsApp.SaveTeamConfig(workspaceModels.TeamConfig.createFrom(cfg));
-  return saved as TeamConfig;
-}
-
-// --- Milestone 3: GitHub & GitLab Review Workflows ---
+export const getTeamConfig = (): Promise<TeamConfig | null> => wailsOr(null, () => WailsApp.GetTeamConfig());
+export const initTeamWorkspace = (teamName: string): Promise<TeamConfig> => WailsApp.InitTeamWorkspace(teamName) as Promise<TeamConfig>;
+export const saveTeamConfig = (cfg: TeamConfig): Promise<TeamConfig> =>
+  WailsApp.SaveTeamConfig(workspaceModels.TeamConfig.createFrom(cfg)) as Promise<TeamConfig>;
 
 export async function getReviewRemote(): Promise<ReviewRemoteInfo | null> {
   if (!isWailsRuntime()) return null;
   try {
-    const info = await WailsApp.GetReviewRemote();
-    return info as ReviewRemoteInfo;
+    return (await WailsApp.GetReviewRemote()) as ReviewRemoteInfo;
   } catch {
     return null;
   }
 }
 
-export async function saveReviewToken(host: string, token: string): Promise<void> {
-  await WailsApp.SaveReviewToken(host, token);
-}
+export const saveReviewToken = (host: string, token: string): Promise<void> => WailsApp.SaveReviewToken(host, token);
+export const listPullRequests = (state = 'open'): Promise<PullRequest[]> => wailsOr([], () => WailsApp.ListPullRequests(state));
+export const createPullRequest = (req: CreatePRRequest): Promise<PullRequest> =>
+  WailsApp.CreatePullRequest(gitModels.CreatePRRequest.createFrom(req)) as Promise<PullRequest>;
+export const listReviewComments = (prNumber: number): Promise<ReviewComment[]> =>
+  wailsOr([], () => WailsApp.ListReviewComments(prNumber));
+export const addReviewComment = (prNumber: number, filePath: string, line: number, body: string): Promise<ReviewComment> =>
+  WailsApp.AddReviewComment(prNumber, filePath, line, body) as Promise<ReviewComment>;
 
-export async function listPullRequests(state = 'open'): Promise<PullRequest[]> {
-  if (!isWailsRuntime()) return [];
-  const prs = await WailsApp.ListPullRequests(state);
-  return (prs ?? []) as PullRequest[];
-}
+// --- Offline Ed25519 Licensing, Auto-Updater & Appearance ---
 
-export async function createPullRequest(req: CreatePRRequest): Promise<PullRequest> {
-  const pr = await WailsApp.CreatePullRequest(gitModels.CreatePRRequest.createFrom(req));
-  return pr as PullRequest;
-}
-
-export async function listReviewComments(prNumber: number): Promise<ReviewComment[]> {
-  if (!isWailsRuntime()) return [];
-  const comments = await WailsApp.ListReviewComments(prNumber);
-  return (comments ?? []) as ReviewComment[];
-}
-
-export async function addReviewComment(
-  prNumber: number,
-  filePath: string,
-  line: number,
-  body: string
-): Promise<ReviewComment> {
-  const comment = await WailsApp.AddReviewComment(prNumber, filePath, line, body);
-  return comment as ReviewComment;
-}
-
-// --- Milestone 4: Offline Ed25519 Licensing & SHA-256 Auto-Updater ---
-
-export async function getLicenseStatus(): Promise<LicenseStatus> {
-  if (!isWailsRuntime()) {
-    return { valid: false, mode: 'community', daysRemaining: 0, features: [] };
-  }
-  const st = await WailsApp.GetLicenseStatus();
-  return st as unknown as LicenseStatus;
-}
-
-export async function importLicenseDialog(): Promise<LicenseStatus> {
-  const st = await WailsApp.ImportLicenseDialog();
-  return st as unknown as LicenseStatus;
-}
-
-export async function installLicenseText(raw: string): Promise<LicenseStatus> {
-  const st = await WailsApp.InstallLicenseText(raw);
-  return st as unknown as LicenseStatus;
-}
-
-export async function removeLicense(): Promise<LicenseStatus> {
-  const st = await WailsApp.RemoveLicense();
-  return st as unknown as LicenseStatus;
-}
-
-export async function getAppVersion(): Promise<AppVersionInfo> {
-  if (!isWailsRuntime()) {
-    return { version: '0.4.0', platform: 'browser', defaultManifestUrl: '' };
-  }
-  const info = await WailsApp.GetAppVersion();
-  return info as AppVersionInfo;
-}
-
-export async function checkForUpdates(manifestUrl: string): Promise<UpdateCheckResult> {
-  const res = await WailsApp.CheckForUpdates(manifestUrl);
-  return res as unknown as UpdateCheckResult;
-}
-
-export async function downloadVerifiedUpdate(manifestUrl: string): Promise<UpdateDownloadResult> {
-  const res = await WailsApp.DownloadVerifiedUpdate(manifestUrl);
-  return res as UpdateDownloadResult;
-}
-
-export async function launchVerifiedUpdate(filePath: string): Promise<void> {
-  if (!isWailsRuntime()) return;
-  await WailsApp.LaunchVerifiedUpdate(filePath);
-}
-
-export async function hasLicenseFeature(feature: string): Promise<boolean> {
-  if (!isWailsRuntime()) return false;
-  return WailsApp.HasLicenseFeature(feature);
-}
+export const getLicenseStatus = (): Promise<LicenseStatus> =>
+  wailsOr({ valid: false, mode: 'community', daysRemaining: 0, features: [] }, () => WailsApp.GetLicenseStatus());
+export const importLicenseDialog = (): Promise<LicenseStatus> => WailsApp.ImportLicenseDialog() as unknown as Promise<LicenseStatus>;
+export const installLicenseText = (raw: string): Promise<LicenseStatus> => WailsApp.InstallLicenseText(raw) as unknown as Promise<LicenseStatus>;
+export const removeLicense = (): Promise<LicenseStatus> => WailsApp.RemoveLicense() as unknown as Promise<LicenseStatus>;
+export const getAppVersion = (): Promise<AppVersionInfo> =>
+  wailsOr({ version: '0.4.0', platform: 'browser', defaultManifestUrl: '' }, () => WailsApp.GetAppVersion());
+export const checkForUpdates = (manifestUrl: string): Promise<UpdateCheckResult> =>
+  WailsApp.CheckForUpdates(manifestUrl) as unknown as Promise<UpdateCheckResult>;
+export const downloadVerifiedUpdate = (manifestUrl: string): Promise<UpdateDownloadResult> =>
+  WailsApp.DownloadVerifiedUpdate(manifestUrl) as Promise<UpdateDownloadResult>;
+export const launchVerifiedUpdate = (filePath: string): Promise<void> =>
+  wailsOr(undefined, () => WailsApp.LaunchVerifiedUpdate(filePath));
+export const hasLicenseFeature = (feature: string): Promise<boolean> => wailsOr(false, () => WailsApp.HasLicenseFeature(feature));
 
 export async function getAppearanceSettings(): Promise<AppearanceSettings> {
-  if (!isWailsRuntime()) {
-    return loadCachedAppearance();
-  }
-  const res = await WailsApp.GetAppearanceSettings();
-  return normalizeAppearance(res as Partial<AppearanceSettings>);
+  if (!isWailsRuntime()) return loadCachedAppearance();
+  return normalizeAppearance((await WailsApp.GetAppearanceSettings()) as Partial<AppearanceSettings>);
 }
 
 export async function saveAppearanceSettings(cfg: AppearanceSettings): Promise<AppearanceSettings> {
   const normalized = normalizeAppearance(cfg);
   saveCachedAppearance(normalized);
-  if (!isWailsRuntime()) {
-    return normalized;
-  }
-  const saved = await WailsApp.SaveAppearanceSettings(
-    appModels.AppearanceSettings.createFrom(normalized)
+  if (!isWailsRuntime()) return normalized;
+  return normalizeAppearance(
+    (await WailsApp.SaveAppearanceSettings(appModels.AppearanceSettings.createFrom(normalized))) as Partial<AppearanceSettings>
   );
-  return normalizeAppearance(saved as Partial<AppearanceSettings>);
 }
 
+// --- Live File-Watcher Events ---
+
 export function onWorkspaceTreeChanged(handler: () => void): () => void {
-  if (!isWailsRuntime()) return () => {};
-  return EventsOn('workspace:tree-changed', () => handler());
+  return isWailsRuntime() ? EventsOn('workspace:tree-changed', () => handler()) : () => {};
 }
 
 export function onWorkspaceFileChanged(handler: (evt: FileChangeEvent) => void): () => void {
   if (!isWailsRuntime()) return () => {};
   return EventsOn('workspace:file-changed', (evt: FileChangeEvent) => {
-    if (evt && typeof evt.path === 'string') {
-      handler(evt);
-    }
+    if (evt && typeof evt.path === 'string') handler(evt);
   });
 }

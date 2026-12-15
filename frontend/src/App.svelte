@@ -6,29 +6,66 @@
   import { WorkspaceStore } from './stores/workspace.svelte';
   import Icon from './components/Icon.svelte';
   import Sidebar from './components/Sidebar.svelte';
-  import NotesPanel from './components/NotesPanel.svelte';
-  import SnippetsPanel from './components/SnippetsPanel.svelte';
-  import ExportModal from './components/ExportModal.svelte';
-  import SettingsModal from './components/SettingsModal.svelte';
   import TabBar from './components/TabBar.svelte';
   import StatusBar from './components/StatusBar.svelte';
-  import CommandPalette from './components/CommandPalette.svelte';
-  import EditorPane from './editor/EditorPane.svelte';
   import PreviewPane from './preview/PreviewPane.svelte';
-  import GitPanel from './git/GitPanel.svelte';
-  import DiffViewer from './git/DiffViewer.svelte';
+  import type EditorPaneType from './editor/EditorPane.svelte';
+
+  // On-demand lazy components keep initial startup bundle small and fast to parse.
+  let EditorPaneComp = $state<typeof EditorPaneType | null>(null);
+  let GitPanelComp = $state<typeof import('./git/GitPanel.svelte').default | null>(null);
+  let NotesPanelComp = $state<typeof import('./components/NotesPanel.svelte').default | null>(null);
+  let SnippetsPanelComp = $state<typeof import('./components/SnippetsPanel.svelte').default | null>(null);
+  let DiffViewerComp = $state<typeof import('./git/DiffViewer.svelte').default | null>(null);
+  let CommandPaletteComp = $state<typeof import('./components/CommandPalette.svelte').default | null>(null);
+  let ExportModalComp = $state<typeof import('./components/ExportModal.svelte').default | null>(null);
+  let SettingsModalComp = $state<typeof import('./components/SettingsModal.svelte').default | null>(null);
 
   const store = new WorkspaceStore();
   const RAIL_WIDTH = 48;
 
-  let editorPane: EditorPane | undefined = $state();
+  let editorPane: EditorPaneType | undefined = $state();
   let previewPane: PreviewPane | undefined = $state();
   let splitContainerEl: HTMLDivElement | undefined = $state();
 
   let draggingSidebar = $state(false);
   let draggingSplit = $state(false);
+  let dragRafId: number | null = null;
+  let pendingClientX = 0;
+
+  function ensureEditorLoaded() {
+    if (!EditorPaneComp) {
+      void import('./editor/EditorPane.svelte').then((m) => (EditorPaneComp = m.default));
+    }
+  }
+
+  $effect(() => {
+    if (store.activeTab) ensureEditorLoaded();
+    if (store.showSidebar && store.sidebarView === 'git' && !GitPanelComp) {
+      void import('./git/GitPanel.svelte').then((m) => (GitPanelComp = m.default));
+    }
+    if (store.showSidebar && store.sidebarView === 'notes' && !NotesPanelComp) {
+      void import('./components/NotesPanel.svelte').then((m) => (NotesPanelComp = m.default));
+    }
+    if (store.showSidebar && store.sidebarView === 'snippets' && !SnippetsPanelComp) {
+      void import('./components/SnippetsPanel.svelte').then((m) => (SnippetsPanelComp = m.default));
+    }
+    if (store.activeDiff && !DiffViewerComp) {
+      void import('./git/DiffViewer.svelte').then((m) => (DiffViewerComp = m.default));
+    }
+    if (store.paletteOpen && !CommandPaletteComp) {
+      void import('./components/CommandPalette.svelte').then((m) => (CommandPaletteComp = m.default));
+    }
+    if (store.exportModalOpen && !ExportModalComp) {
+      void import('./components/ExportModal.svelte').then((m) => (ExportModalComp = m.default));
+    }
+    if (store.settingsModalOpen && !SettingsModalComp) {
+      void import('./components/SettingsModal.svelte').then((m) => (SettingsModalComp = m.default));
+    }
+  });
 
   let commands = $derived.by<CommandItem[]>(() => {
+    if (!store.paletteOpen) return [];
     const base: CommandItem[] = [
     {
       id: 'file.save',
@@ -282,7 +319,7 @@
 
   let activeDocumentTitle = $derived.by(() => {
     const tab = store.activeTab;
-    if (!tab) return '';
+    if (!store.exportModalOpen || !tab) return '';
     const match = /^#\s+(.+)$/m.exec(tab.content);
     if (match?.[1]) return match[1].trim();
     return tab.name.replace(/\.[^.]+$/, '');
@@ -443,30 +480,47 @@
   }
 
   function handlePointerMove(e: PointerEvent) {
-    if (draggingSidebar) {
-      store.sidebarWidth = Math.max(220, Math.min(500, e.clientX - RAIL_WIDTH));
-    } else if (draggingSplit && splitContainerEl) {
-      const rect = splitContainerEl.getBoundingClientRect();
-      if (rect.width > 0) {
-        const ratio = (e.clientX - rect.left) / rect.width;
-        store.editorSplitRatio = Math.max(0.22, Math.min(0.78, ratio));
+    if (!draggingSidebar && !draggingSplit) return;
+    pendingClientX = e.clientX;
+    if (dragRafId !== null) return;
+    dragRafId = requestAnimationFrame(() => {
+      dragRafId = null;
+      if (draggingSidebar) {
+        store.sidebarWidth = Math.max(220, Math.min(500, pendingClientX - RAIL_WIDTH));
+      } else if (draggingSplit && splitContainerEl) {
+        const rect = splitContainerEl.getBoundingClientRect();
+        if (rect.width > 0) {
+          const ratio = (pendingClientX - rect.left) / rect.width;
+          store.editorSplitRatio = Math.max(0.22, Math.min(0.78, ratio));
+        }
       }
-    }
+    });
   }
 
   function stopDragging() {
     draggingSidebar = false;
     draggingSplit = false;
+    if (dragRafId !== null) {
+      cancelAnimationFrame(dragRafId);
+      dragRafId = null;
+    }
   }
 
   onMount(() => {
     void store.init();
+    // Warm-prefetch CodeMirror editor chunk during browser idle time after first paint.
+    if (typeof requestIdleCallback === 'function') {
+      requestIdleCallback(() => ensureEditorLoaded(), { timeout: 1500 });
+    } else {
+      setTimeout(() => ensureEditorLoaded(), 400);
+    }
     window.addEventListener('keydown', handleGlobalKeyDown);
-    window.addEventListener('pointermove', handlePointerMove);
+    window.addEventListener('pointermove', handlePointerMove, { passive: true });
     window.addEventListener('pointerup', stopDragging);
   });
 
   onDestroy(() => {
+    stopDragging();
     store.destroy();
     window.removeEventListener('keydown', handleGlobalKeyDown);
     window.removeEventListener('pointermove', handlePointerMove);
@@ -580,62 +634,68 @@
             onDeletePath={handleDeletePath}
           />
         {:else if store.sidebarView === 'git'}
-          <GitPanel
-            summary={store.gitSummary}
-            branches={store.gitBranches}
-            commits={store.gitCommits}
-            busy={store.gitBusy}
-            teamConfig={store.teamConfig}
-            reviewRemote={store.reviewRemote}
-            pullRequests={store.pullRequests}
-            activePR={store.activePR}
-            reviewComments={store.reviewComments}
-            reviewsLoading={store.reviewsLoading}
-            activeFilePath={store.activeTabPath}
-            activeCursorLine={store.cursor.line}
-            onRefreshGit={() => store.refreshGit()}
-            onStageFile={(p) => store.stageFile(p)}
-            onStageAll={() => store.stageAll()}
-            onUnstageFile={(p) => store.unstageFile(p)}
-            onUnstageAll={() => store.unstageAll()}
-            onDiscardFile={(p) => store.discardFile(p)}
-            onCommit={(m) => store.commitStaged(m)}
-            onPull={() => store.gitPull()}
-            onPush={() => store.gitPush()}
-            onCreateBranch={(n, c) => store.createBranch(n, c)}
-            onCheckoutBranch={(n) => store.checkoutBranch(n)}
-            onOpenDiff={(p, s) => store.openDiff(p, s)}
-            onOpenFileAtLine={handleOpenFileAtLine}
-            onInitTeamWorkspace={(name) => store.initTeamWorkspace(name)}
-            onSaveTeamConfig={(cfg) => store.saveTeamConfig(cfg)}
-            onSaveReviewToken={(h, t) => store.saveReviewToken(h, t)}
-            onLoadPRs={(st) => store.loadPullRequests(st)}
-            onCreatePR={(req) => store.createPullRequest(req)}
-            onSelectPR={(pr) => store.selectPullRequest(pr)}
-            onAddReviewComment={(num, path, line, body) => store.addReviewComment(num, path, line, body)}
-          />
+          {#if GitPanelComp}
+            <GitPanelComp
+              summary={store.gitSummary}
+              branches={store.gitBranches}
+              commits={store.gitCommits}
+              busy={store.gitBusy}
+              teamConfig={store.teamConfig}
+              reviewRemote={store.reviewRemote}
+              pullRequests={store.pullRequests}
+              activePR={store.activePR}
+              reviewComments={store.reviewComments}
+              reviewsLoading={store.reviewsLoading}
+              activeFilePath={store.activeTabPath}
+              activeCursorLine={store.cursor.line}
+              onRefreshGit={() => store.refreshGit()}
+              onStageFile={(p) => store.stageFile(p)}
+              onStageAll={() => store.stageAll()}
+              onUnstageFile={(p) => store.unstageFile(p)}
+              onUnstageAll={() => store.unstageAll()}
+              onDiscardFile={(p) => store.discardFile(p)}
+              onCommit={(m) => store.commitStaged(m)}
+              onPull={() => store.gitPull()}
+              onPush={() => store.gitPush()}
+              onCreateBranch={(n, c) => store.createBranch(n, c)}
+              onCheckoutBranch={(n) => store.checkoutBranch(n)}
+              onOpenDiff={(p, s) => store.openDiff(p, s)}
+              onOpenFileAtLine={handleOpenFileAtLine}
+              onInitTeamWorkspace={(name) => store.initTeamWorkspace(name)}
+              onSaveTeamConfig={(cfg) => store.saveTeamConfig(cfg)}
+              onSaveReviewToken={(h, t) => store.saveReviewToken(h, t)}
+              onLoadPRs={(st) => store.loadPullRequests(st)}
+              onCreatePR={(req) => store.createPullRequest(req)}
+              onSelectPR={(pr) => store.selectPullRequest(pr)}
+              onAddReviewComment={(num, path, line, body) => store.addReviewComment(num, path, line, body)}
+            />
+          {/if}
         {:else if store.sidebarView === 'notes'}
-          <NotesPanel
-            notes={store.codeNotes}
-            tags={store.codeNoteTags}
-            hasActiveTab={Boolean(store.activeTab)}
-            onSearch={(q, tag, lang) => store.searchCodeNotes(q, tag, lang)}
-            onSaveNote={(note) => store.saveCodeNote(note)}
-            onDeleteNote={(id) => store.deleteCodeNote(id)}
-            onTogglePin={(id) => store.togglePinCodeNote(id)}
-            onInsertNote={handleInsertNote}
-            onCopyNote={(n) => void handleCopyNote(n)}
-          />
+          {#if NotesPanelComp}
+            <NotesPanelComp
+              notes={store.codeNotes}
+              tags={store.codeNoteTags}
+              hasActiveTab={Boolean(store.activeTab)}
+              onSearch={(q, tag, lang) => store.searchCodeNotes(q, tag, lang)}
+              onSaveNote={(note) => store.saveCodeNote(note)}
+              onDeleteNote={(id) => store.deleteCodeNote(id)}
+              onTogglePin={(id) => store.togglePinCodeNote(id)}
+              onInsertNote={handleInsertNote}
+              onCopyNote={(n) => void handleCopyNote(n)}
+            />
+          {/if}
         {:else}
-          <SnippetsPanel
-            snippets={store.snippets}
-            hasWorkspace={Boolean(store.workspaceRoot)}
-            hasActiveTab={Boolean(store.activeTab)}
-            onInsertSnippet={handleInsertSnippet}
-            onSaveSnippet={(s) => store.saveSnippet(s)}
-            onDeleteSnippet={(id) => store.deleteSnippet(id)}
-            onRefresh={() => store.refreshSnippets()}
-          />
+          {#if SnippetsPanelComp}
+            <SnippetsPanelComp
+              snippets={store.snippets}
+              hasWorkspace={Boolean(store.workspaceRoot)}
+              hasActiveTab={Boolean(store.activeTab)}
+              onInsertSnippet={handleInsertSnippet}
+              onSaveSnippet={(s) => store.saveSnippet(s)}
+              onDeleteSnippet={(id) => store.deleteSnippet(id)}
+              onRefresh={() => store.refreshSnippets()}
+            />
+          {/if}
         {/if}
       </div>
 
@@ -660,8 +720,8 @@
         onSave={(p) => void store.saveTab(p)}
       />
 
-      {#if store.activeDiff}
-        <DiffViewer
+      {#if store.activeDiff && DiffViewerComp}
+        <DiffViewerComp
           diff={store.activeDiff}
           isDarkTheme={store.isDarkTheme}
           onSwitchMode={(staged) => store.activeDiff && void store.openDiff(store.activeDiff.path, staged)}
@@ -715,21 +775,23 @@
               class="editor-col"
               style={store.showPreview ? `flex: 0 0 ${(store.editorSplitRatio * 100).toFixed(2)}%` : 'flex: 1 1 100%'}
             >
-              <EditorPane
-                bind:this={editorPane}
-                workspaceRoot={store.workspaceRoot}
-                filePath={store.activeTab.path}
-                content={store.activeTab.content}
-                revision={store.activeTabRevision}
-                snippets={store.snippets}
-                reviewComments={store.activeFileReviewComments}
-                formatting={store.teamConfig?.formatting}
-                isDarkTheme={store.isDarkTheme}
-                onChange={(val) => store.updateActiveContent(val)}
-                onCursorChange={(m) => (store.cursor = m)}
-                onSave={() => void store.saveTab()}
-                onUserScroll={handleEditorScroll}
-              />
+              {#if EditorPaneComp}
+                <EditorPaneComp
+                  bind:this={editorPane}
+                  workspaceRoot={store.workspaceRoot}
+                  filePath={store.activeTab.path}
+                  content={store.activeTab.content}
+                  revision={store.activeTabRevision}
+                  snippets={store.snippets}
+                  reviewComments={store.activeFileReviewComments}
+                  formatting={store.teamConfig?.formatting}
+                  isDarkTheme={store.isDarkTheme}
+                  onChange={(val) => store.updateActiveContent(val)}
+                  onCursorChange={(m) => (store.cursor = m)}
+                  onSave={() => void store.saveTab()}
+                  onUserScroll={handleEditorScroll}
+                />
+              {/if}
             </section>
 
             {#if store.showPreview}
@@ -852,44 +914,50 @@
     onOpenCommands={() => store.openPalette('commands')}
   />
 
-  <CommandPalette
-    open={store.paletteOpen}
-    mode={store.paletteMode}
-    files={store.files}
-    {commands}
-    onClose={() => store.closePalette()}
-    onOpenFile={(p) => void store.openFile(p)}
-  />
+  {#if CommandPaletteComp}
+    <CommandPaletteComp
+      open={store.paletteOpen}
+      mode={store.paletteMode}
+      files={store.files}
+      {commands}
+      onClose={() => store.closePalette()}
+      onOpenFile={(p) => void store.openFile(p)}
+    />
+  {/if}
 
-  <ExportModal
-    open={store.exportModalOpen}
-    initialFormat={store.exportInitialFormat}
-    defaultFileName={store.activeTab?.name ?? 'document.md'}
-    defaultTitle={activeDocumentTitle}
-    browserStatus={store.pdfBrowser}
-    teamConfig={store.teamConfig}
-    onDetectBrowser={(override) => store.detectPDFBrowser(override)}
-    onExportHTML={(opts) => store.exportActiveToHTML(opts)}
-    onExportPDF={(opts) => store.exportActiveToPDF(opts)}
-    onClose={() => (store.exportModalOpen = false)}
-  />
+  {#if ExportModalComp}
+    <ExportModalComp
+      open={store.exportModalOpen}
+      initialFormat={store.exportInitialFormat}
+      defaultFileName={store.activeTab?.name ?? 'document.md'}
+      defaultTitle={activeDocumentTitle}
+      browserStatus={store.pdfBrowser}
+      teamConfig={store.teamConfig}
+      onDetectBrowser={(override) => store.detectPDFBrowser(override)}
+      onExportHTML={(opts) => store.exportActiveToHTML(opts)}
+      onExportPDF={(opts) => store.exportActiveToPDF(opts)}
+      onClose={() => (store.exportModalOpen = false)}
+    />
+  {/if}
 
-  <SettingsModal
-    open={store.settingsModalOpen}
-    initialTab={store.settingsInitialTab}
-    appearance={store.appearance}
-    licenseStatus={store.licenseStatus}
-    appVersion={store.appVersion}
-    onUpdateAppearance={(patch) => store.updateAppearance(patch)}
-    onResetAppearance={() => store.resetAppearance()}
-    onImportLicenseFile={() => store.importLicenseFile()}
-    onInstallLicenseText={(raw) => store.installLicenseText(raw)}
-    onRemoveLicense={() => store.removeLicense()}
-    onCheckUpdates={(url) => store.checkForUpdates(url)}
-    onDownloadUpdate={(url) => store.downloadVerifiedUpdate(url)}
-    onLaunchUpdate={(filePath) => store.launchVerifiedUpdate(filePath)}
-    onClose={() => (store.settingsModalOpen = false)}
-  />
+  {#if SettingsModalComp}
+    <SettingsModalComp
+      open={store.settingsModalOpen}
+      initialTab={store.settingsInitialTab}
+      appearance={store.appearance}
+      licenseStatus={store.licenseStatus}
+      appVersion={store.appVersion}
+      onUpdateAppearance={(patch) => store.updateAppearance(patch)}
+      onResetAppearance={() => store.resetAppearance()}
+      onImportLicenseFile={() => store.importLicenseFile()}
+      onInstallLicenseText={(raw) => store.installLicenseText(raw)}
+      onRemoveLicense={() => store.removeLicense()}
+      onCheckUpdates={(url) => store.checkForUpdates(url)}
+      onDownloadUpdate={(url) => store.downloadVerifiedUpdate(url)}
+      onLaunchUpdate={(filePath) => store.launchVerifiedUpdate(filePath)}
+      onClose={() => (store.settingsModalOpen = false)}
+    />
+  {/if}
 </div>
 
 <style>
