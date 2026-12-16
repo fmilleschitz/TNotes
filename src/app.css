@@ -1,0 +1,241 @@
+:root {
+  /* Core Studio Palette — TNotes Midnight Dark Drafting Surface */
+  --canvas: #0b0e14;
+  --sheet: #121722;
+  --sheet-muted: #182030;
+  --ink: #f1f5f9;
+  --graphite: #94a3b8;
+  --slate-muted: #64748b;
+  --cobalt: #38bdf8;
+  --cobalt-hover: #7dd3fc;
+  --cobalt-ink: #072338;
+  --cobalt-tint: rgba(56, 189, 248, 0.12);
+  --cobalt-ring: rgba(56, 189, 248, 0.34);
+  --rule: #1d2536;
+  --rule-strong: #2d384f;
+  --signal-green: #34d399;
+
+  --font-sans: 'IBM Plex Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  --measure-max: 1180px;
+  --ease-standard: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  scroll-behavior: smooth;
+  color-scheme: dark;
+  background-color: var(--canvas);
+}
+
+body {
+  margin: 0;
+  padding: 0;
+  background-color: var(--canvas);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 16px;
+  line-height: 1.62;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+::selection {
+  background: rgba(56, 189, 248, 0.26);
+  color: #f8fafc;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+button,
+input,
+textarea {
+  font-family: inherit;
+  color: inherit;
+}
+
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid var(--cobalt);
+  outline-offset: 2px;
+}
+
+.wrap {
+  width: 100%;
+  max-width: var(--measure-max);
+  margin: 0 auto;
+  padding: 0 28px;
+}
+
+/* Crisp structural band separation */
+.band {
+  padding: 96px 0;
+  border-top: 1px solid var(--rule);
+  scroll-margin-top: 68px;
+}
+
+.band-heading {
+  margin: 0 0 14px 0;
+  font-size: clamp(1.75rem, 3vw, 2.35rem);
+  font-weight: 600;
+  line-height: 1.16;
+  letter-spacing: -0.03em;
+  color: var(--ink);
+}
+
+.band-copy {
+  margin: 0;
+  max-width: 58ch;
+  font-size: 1.03rem;
+  line-height: 1.64;
+  color: var(--graphite);
+}
+
+/* Primary & Secondary Controls */
+.action-primary,
+.action-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 44px;
+  padding: 0 18px;
+  border-radius: 8px;
+  font-size: 14.5px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  cursor: pointer;
+  white-space: nowrap;
+  border: 1px solid transparent;
+  transition:
+    background-color 0.16s ease,
+    border-color 0.16s ease,
+    color 0.16s ease,
+    transform 0.14s ease;
+}
+
+.action-primary {
+  background: var(--cobalt);
+  color: var(--cobalt-ink);
+}
+
+.action-primary:hover {
+  background: var(--cobalt-hover);
+}
+
+.action-primary:active,
+.action-secondary:active {
+  transform: translateY(1px);
+}
+
+.action-secondary {
+  background: var(--sheet);
+  color: var(--ink);
+  border-color: var(--rule-strong);
+  font-weight: 500;
+}
+
+.action-secondary:hover {
+  background: var(--sheet-muted);
+  border-color: #425270;
+}
+
+/* Keycap badges for real keyboard shortcuts */
+.keycap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 7px;
+  border-radius: 5px;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--ink);
+  background: var(--sheet);
+  border: 1px solid var(--rule-strong);
+  box-shadow: 0 1px 0 #05070b;
+}
+
+/* Orchestrated initial Hero entrance — the single deliberate page-load animation */
+@keyframes heroEnter {
+  from {
+    opacity: 0;
+    transform: translateY(16px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.hero-stagger-1 {
+  animation: heroEnter 0.65s var(--ease-standard) 0.04s both;
+}
+
+.hero-stagger-2 {
+  animation: heroEnter 0.65s var(--ease-standard) 0.14s both;
+}
+
+.hero-stagger-3 {
+  animation: heroEnter 0.78s var(--ease-standard) 0.24s both;
+}
+
+/* Scrollbars */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.24);
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.42);
+}
+
+@media (max-width: 768px) {
+  .wrap {
+    padding: 0 18px;
+  }
+  .band {
+    padding: 68px 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  .hero-stagger-1,
+  .hero-stagger-2,
+  .hero-stagger-3 {
+    animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

@@ -1,0 +1,33 @@
+{
+  "name": "tnotes-web",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Official showcase website for TNotes — Native, offline-first technical documentation editor",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "check": "svelte-check --tsconfig ./tsconfig.json",
+    "deploy": "bun run check && bun run build && bun scripts/deploy.mjs",
+    "deploy:dry": "bun run check && bun run build && bun scripts/deploy.mjs --dry-run"
+  },
+  "dependencies": {
+    "@fontsource/fira-code": "^5.3.1",
+    "@fontsource/ibm-plex-mono": "^5.3.2",
+    "@fontsource/ibm-plex-sans": "^5.3.1",
+    "@fontsource/inter": "^5.3.2",
+    "@fontsource/jetbrains-mono": "^5.3.1",
+    "@fontsource/source-serif-4": "^5.3.2",
+    "katex": "^0.16.21",
+    "svelte": "^5.20.0"
+  },
+  "devDependencies": {
+    "@sveltejs/vite-plugin-svelte": "^5.0.3",
+    "@tsconfig/svelte": "^5.0.4",
+    "@types/katex": "^0.16.7",
+    "svelte-check": "^4.1.4",
+    "typescript": "^5.7.3",
+    "vite": "^6.1.0"
+  }
+}
